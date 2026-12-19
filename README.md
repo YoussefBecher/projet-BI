@@ -1,0 +1,63 @@
+# Pipeline BI Ventes : Talend → MySQL → API FastAPI → Dashboards
+
+Projet académique (mini-projet BI), étendu avec un entrepôt MySQL et une API REST pour couvrir toute la chaîne décisionnelle.
+
+```mermaid
+flowchart LR
+  A[4 fichiers Excel bruts] --> B[Talend Open Studio<br/>ETL]
+  B --> C[Fichiers *_clean.xlsx]
+  C --> D[(MySQL / MariaDB<br/>dw_ventes, modèle en étoile)]
+  D --> E[API FastAPI<br/>/api/v1]
+  E --> F[Tableau de bord web]
+  C --> G[Tableau Public]
+```
+
+## Aperçu
+
+![Tableau de bord web](docs/dashboard-web.png)
+![Top clients et remises](docs/dashboard-web-2.png)
+
+## Ce que fait chaque étape
+
+| Étape | Outil | Contenu |
+|---|---|---|
+| ETL | Talend Open Studio 6.3 | 50 doublons clients supprimés (550 → 500), âges calculés, genres normalisés, 4 formats de dates harmonisés, conversion EUR → TND (1 € = 3,4 TND), identifiants magasins générés, `Montant_Vente = Prix × Quantité × (1 − Remise)`, dimension Temps (2 192 jours) |
+| Entrepôt | MySQL / MariaDB | 1 table de faits (`fact_ventes`) et 4 dimensions, clés étrangères, scripts de création, de chargement et de contrôle (`api/sql/`) |
+| API | FastAPI, SQLAlchemy | 12 endpoints en lecture seule, filtres période / catégorie / magasin, pagination, clé d'API optionnelle, 25 tests |
+| Interface | HTML, CSS, JS, Chart.js | Tableau de bord sombre servi par l'API, avec filtres et vue « Tableau » accessible |
+| Reporting | Tableau Public | 4 KPI, 6 visuels, 3 filtres interactifs |
+
+## Résultats de référence
+
+Identiques dans Python, MySQL, Tableau et l'API : **CA total 7 770 823 TND**, 1 000 ventes, 428 clients actifs, panier moyen 7 771 TND.
+
+## Lancer l'API et le tableau de bord
+
+```powershell
+cd api
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+copy .env.example .env
+uvicorn app.main:app --reload
+```
+
+Prérequis : MySQL ou MariaDB démarré, base chargée avec `api/sql/01_schema.sql` puis `api/sql/02_donnees.sql`.
+Tableau de bord : http://127.0.0.1:8000 · Documentation OpenAPI : http://127.0.0.1:8000/docs
+
+Avec Docker : `cd api && docker compose up --build`. Détails complets dans [api/README.md](api/README.md).
+
+## Structure
+
+```
+api/       API FastAPI, tableau de bord web, scripts SQL, tests, Dockerfile
+talend/    projet Talend exporté (à ajouter)
+docs/      captures d'écran
+.github/   intégration continue (ruff + pytest)
+```
+
+## Limites assumées
+
+- Les données viennent de l'énoncé et sont volontairement imparfaites (pas de contexte de production).
+- Tableau Public lit les fichiers Excel nettoyés : il ne se connecte ni à MySQL ni à l'API.
+- Pas d'historisation des changements (SCD) ni de chargement incrémental.

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ventes BI · Tableau de bord</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><span class="logo">V</span><span>Ventes BI</span></div>
+    <nav>
+      <a class="active" href="/">Vue d'ensemble</a>
+      <a href="/docs" target="_blank" rel="noopener">Documentation API</a>
+      <a href="/health/ready" target="_blank" rel="noopener">État du service</a>
+    </nav>
+  </aside>
+
+  <main>
+    <header class="top">
+      <div>
+        <h1>Performance des ventes</h1>
+        <p class="sub">Entrepôt <code>dw_ventes</code> · montants en dinars tunisiens (TND)</p>
+      </div>
+      <form id="filters" class="filters" aria-label="Filtres">
+        <label>Du <input type="date" name="date_debut"></label>
+        <label>Au <input type="date" name="date_fin"></label>
+        <label>Catégorie <select name="categorie"><option value="">Toutes</option></select></label>
+        <label>Magasin <select name="id_magasin"><option value="">Tous</option></select></label>
+        <button type="reset" id="reset">Réinitialiser</button>
+      </form>
+    </header>
+
+    <section class="kpis" id="kpis" aria-label="Indicateurs clés"></section>
+
+    <section class="grid">
+      <article class="card span8" id="c-mois">
+        <header><h2>Chiffre d'affaires par mois</h2><span class="hint">Cumul de toutes les années</span><button class="tb" type="button" aria-pressed="false">Tableau</button></header>
+        <div class="chart h300"><canvas></canvas></div><div class="tbl"></div>
+      </article>
+      <article class="card span4" id="c-annee">
+        <header><h2>Par année</h2><button class="tb" type="button" aria-pressed="false">Tableau</button></header>
+        <div class="chart h300"><canvas></canvas></div><div class="tbl"></div>
+      </article>
+
+      <article class="card span4" id="c-magasin">
+        <header><h2>Par magasin</h2><button class="tb" type="button" aria-pressed="false">Tableau</button></header>
+        <div class="chart h340"><canvas></canvas></div><div class="tbl"></div>
+      </article>
+      <article class="card span4" id="c-categorie">
+        <header><h2>Par catégorie</h2><button class="tb" type="button" aria-pressed="false">Tableau</button></header>
+        <div class="chart h200"><canvas></canvas></div>
+        <ul class="legend" id="catLegend"></ul><div class="tbl"></div>
+      </article>
+      <article class="card span4" id="c-sous">
+        <header><h2>Top sous-catégories</h2><button class="tb" type="button" aria-pressed="false">Tableau</button></header>
+        <div class="chart h340"><canvas></canvas></div><div class="tbl"></div>
+      </article>
+
+      <article class="card span6" id="c-clients">
+        <header><h2>Top 10 clients</h2><button class="tb" type="button" aria-pressed="false">Tableau</button></header>
+        <div class="chart h340"><canvas></canvas></div><div class="tbl"></div>
+      </article>
+      <article class="card span6" id="c-remises">
+        <header><h2>Impact des remises</h2><span class="hint">Selon le taux accordé</span><button class="tb" type="button" aria-pressed="false">Tableau</button></header>
+        <p class="mini">Chiffre d'affaires (TND)</p>
+        <div class="chart h130"><canvas id="remCa"></canvas></div>
+        <p class="mini">Montant moyen par vente (TND)</p>
+        <div class="chart h130"><canvas id="remPanier"></canvas></div>
+        <div class="tbl"></div>
+      </article>
+    </section>
+  </main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/vendor/chart.umd.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
