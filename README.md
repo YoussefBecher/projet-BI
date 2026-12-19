@@ -4,12 +4,12 @@ Projet académique (mini-projet BI), étendu avec un entrepôt MySQL et une API 
 
 ```mermaid
 flowchart LR
-  A[4 fichiers Excel bruts] --> B[Talend Open Studio<br/>ETL]
-  B --> C[Fichiers *_clean.xlsx]
-  C --> D[(MySQL / MariaDB<br/>dw_ventes, modèle en étoile)]
-  D --> E[API FastAPI<br/>/api/v1]
-  E --> F[Tableau de bord web]
-  C --> G[Tableau Public]
+  A["Excel bruts"] --> B["Talend ETL"]
+  B --> C["Fichiers clean"]
+  C --> D[("MySQL dw_ventes")]
+  D --> E["API FastAPI"]
+  E --> F["Dashboard web"]
+  C --> G["Tableau Public"]
 ```
 
 ## Aperçu
@@ -23,9 +23,14 @@ flowchart LR
 |---|---|---|
 | ETL | Talend Open Studio 6.3 | 50 doublons clients supprimés (550 → 500), âges calculés, genres normalisés, 4 formats de dates harmonisés, conversion EUR → TND (1 € = 3,4 TND), identifiants magasins générés, `Montant_Vente = Prix × Quantité × (1 − Remise)`, dimension Temps (2 192 jours) |
 | Entrepôt | MySQL / MariaDB | 1 table de faits (`fact_ventes`) et 4 dimensions, clés étrangères, scripts de création, de chargement et de contrôle (`api/sql/`) |
-| API | FastAPI, SQLAlchemy | 12 endpoints en lecture seule, filtres période / catégorie / magasin, pagination, clé d'API optionnelle, 25 tests |
+| API | FastAPI, SQLAlchemy | 13 endpoints en lecture seule, filtres période / catégorie / magasin, pagination, clé d'API optionnelle, 25 tests |
 | Interface | HTML, CSS, JS, Chart.js | Tableau de bord sombre servi par l'API, avec filtres et vue « Tableau » accessible |
 | Reporting | Tableau Public | 4 KPI, 6 visuels, 3 filtres interactifs |
+
+## Tableau Public
+
+Dashboard interactif publié :
+[Tableau de bord des ventes](https://public.tableau.com/app/profile/youssef.becher/viz/Classeur1_17976670036080/Tableaudeborddesventes)
 
 ## Résultats de référence
 
