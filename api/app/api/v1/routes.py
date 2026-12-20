@@ -1,12 +1,15 @@
 """Routes de l'API v1."""
 
-from typing import Annotated
+from datetime import date
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import filtres, verifier_cle_api
+from app.api.v1 import analyses as analyses_routes
+from app.core.config import Settings, get_settings
 from app.db.models import Client, Magasin, Produit, Vente
 from app.db.session import get_db
 from app.schemas.models import (
@@ -15,16 +18,18 @@ from app.schemas.models import (
     CaClient,
     CaMagasin,
     CaMois,
+    CategorieFaible,
     ClientOut,
     ErrorOut,
     ImpactRemise,
     KpisOut,
     MagasinOut,
     Page,
+    PerformanceMensuelle,
     ProduitOut,
     VenteOut,
 )
-from app.services import analytics
+from app.services import analytics, exports
 from app.services.analytics import Filtres
 
 router = APIRouter(
@@ -33,10 +38,26 @@ router = APIRouter(
     responses={401: {"model": ErrorOut}, 422: {"model": ErrorOut}},
 )
 
+# Inclus en premier : /clients/segments doit être déclaré avant /clients/{id_client}.
+router.include_router(analyses_routes.router)
+
 DB = Annotated[Session, Depends(get_db)]
 F = Annotated[Filtres, Depends(filtres)]
 Limit = Annotated[int, Query(ge=1, le=200, description="Taille de page")]
 Offset = Annotated[int, Query(ge=0, description="Décalage")]
+Annee = Annotated[int | None, Query(ge=2000, le=2100, description="Année du mois analysé")]
+Mois = Annotated[int | None, Query(ge=1, le=12, description="Mois analysé (1 à 12)")]
+Objectif = Annotated[
+    float | None,
+    Query(ge=0, description="Objectif mensuel (TND) ; défaut : OBJECTIF_MENSUEL (.env)"),
+]
+Config = Annotated[Settings, Depends(get_settings)]
+
+
+def _cible(annee: int | None, mois: int | None) -> tuple[int, int] | None:
+    if (annee is None) != (mois is None):
+        raise HTTPException(422, detail="annee et mois doivent être fournis ensemble")
+    return (annee, mois) if annee is not None else None
 
 
 # --- Analyses (mêmes indicateurs que le tableau de bord Tableau) -------------
@@ -75,6 +96,99 @@ def get_top_clients(
 @router.get("/remises/impact", response_model=list[ImpactRemise], tags=["Analyses"])
 def get_impact_remises(db: DB, f: F):
     return analytics.impact_remises(db, f)
+
+
+@router.get(
+    "/performance/mensuelle",
+    response_model=PerformanceMensuelle,
+    tags=["Analyses"],
+    summary="Performance d'un mois : objectif, écart, comparaisons",
+    responses={404: {"model": ErrorOut}},
+)
+def get_performance_mensuelle(
+    db: DB,
+    config: Config,
+    annee: Annee = None,
+    mois: Mois = None,
+    objectif: Objectif = None,
+    categorie: Annotated[str | None, Query(description="Catégorie de produit")] = None,
+    id_magasin: Annotated[str | None, Query(description="Identifiant du magasin")] = None,
+):
+    """CA du mois, taux de réalisation de l'objectif, écart, et évolution par rapport
+    au mois précédent et au même mois de l'année précédente.
+    Sans `annee` ni `mois`, le dernier mois complet ayant des ventes est analysé."""
+    cible = _cible(annee, mois) or analytics.dernier_mois(db, categorie, id_magasin)
+    if cible is None:
+        raise HTTPException(404, detail="Aucune vente pour ces filtres")
+    return analytics.performance_mensuelle(
+        db, cible[0], cible[1],
+        config.objectif_mensuel if objectif is None else objectif,
+        categorie, id_magasin,
+    )
+
+
+@router.get(
+    "/categories/moins-performantes",
+    response_model=list[CategorieFaible],
+    tags=["Analyses"],
+    summary="Catégories (ou sous-catégories) au plus faible chiffre d'affaires",
+)
+def get_categories_faibles(
+    db: DB,
+    f: F,
+    limit: Annotated[int, Query(ge=1, le=50)] = 3,
+    niveau: Annotated[Literal["categorie", "sous_categorie"], Query()] = "categorie",
+):
+    return analytics.categories_faibles(db, f, limit, niveau)
+
+
+# --- Exports -----------------------------------------------------------------
+def _nom_export(extension: str) -> str:
+    return f"ventes_bi_{date.today():%Y%m%d}.{extension}"
+
+
+@router.get(
+    "/export/excel",
+    tags=["Exports"],
+    summary="Export Excel (.xlsx) des analyses filtrées",
+    response_class=Response,
+    responses={200: {"content": {exports.XLSX: {}}, "description": "Classeur Excel"}},
+)
+def export_excel(
+    db: DB, f: F, config: Config,
+    annee: Annee = None, mois: Mois = None, objectif: Objectif = None,
+):
+    _cible(annee, mois)
+    data = exports.collecter(
+        db, f, annee, mois, config.objectif_mensuel if objectif is None else objectif
+    )
+    return Response(
+        exports.construire_excel(db, f, data),
+        media_type=exports.XLSX,
+        headers={"Content-Disposition": f'attachment; filename="{_nom_export("xlsx")}"'},
+    )
+
+
+@router.get(
+    "/export/pdf",
+    tags=["Exports"],
+    summary="Export PDF du rapport de performance",
+    response_class=Response,
+    responses={200: {"content": {exports.PDF: {}}, "description": "Document PDF"}},
+)
+def export_pdf(
+    db: DB, f: F, config: Config,
+    annee: Annee = None, mois: Mois = None, objectif: Objectif = None,
+):
+    _cible(annee, mois)
+    data = exports.collecter(
+        db, f, annee, mois, config.objectif_mensuel if objectif is None else objectif
+    )
+    return Response(
+        exports.construire_pdf(data),
+        media_type=exports.PDF,
+        headers={"Content-Disposition": f'attachment; filename="{_nom_export("pdf")}"'},
+    )
 
 
 # --- Ventes ------------------------------------------------------------------

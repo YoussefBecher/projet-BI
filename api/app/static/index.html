@@ -23,16 +23,50 @@
         <h1>Performance des ventes</h1>
         <p class="sub">Entrepôt <code>dw_ventes</code> · montants en dinars tunisiens (TND)</p>
       </div>
-      <form id="filters" class="filters" aria-label="Filtres">
-        <label>Du <input type="date" name="date_debut"></label>
-        <label>Au <input type="date" name="date_fin"></label>
-        <label>Catégorie <select name="categorie"><option value="">Toutes</option></select></label>
-        <label>Magasin <select name="id_magasin"><option value="">Tous</option></select></label>
-        <button type="reset" id="reset">Réinitialiser</button>
-      </form>
+      <div class="tools">
+        <form id="filters" class="filters" aria-label="Filtres">
+          <label>Du <input type="date" name="date_debut"></label>
+          <label>Au <input type="date" name="date_fin"></label>
+          <label>Catégorie <select name="categorie"><option value="">Toutes</option></select></label>
+          <label>Magasin <select name="id_magasin"><option value="">Tous</option></select></label>
+          <button type="reset" id="reset">Réinitialiser</button>
+        </form>
+        <div class="actions" role="group" aria-label="Exports">
+          <button type="button" class="btn" data-export="pdf">Exporter en PDF</button>
+          <button type="button" class="btn" data-export="excel">Exporter en Excel</button>
+        </div>
+      </div>
     </header>
 
     <section class="kpis" id="kpis" aria-label="Indicateurs clés"></section>
+
+    <section class="card perf" id="c-perf" aria-labelledby="perf-titre">
+      <header>
+        <h2 id="perf-titre">Performance mensuelle</h2>
+        <span class="hint">Suit la catégorie et le magasin choisis, pas les dates</span>
+      </header>
+      <form id="perfForm" class="perf-ctl" aria-label="Mois analysé et objectif">
+        <label>Année <select name="annee"></select></label>
+        <label>Mois <select name="mois"></select></label>
+        <label>Objectif mensuel (TND) <input type="number" name="objectif" min="0" step="1000" inputmode="numeric"></label>
+      </form>
+      <div class="notes" id="perfNotes" aria-live="polite"></div>
+      <div class="perf-grid" id="perfGrid"></div>
+    </section>
+
+    <section class="card perf" id="c-compar" aria-labelledby="compar-titre">
+      <header>
+        <h2 id="compar-titre">Comparaison des périodes</h2>
+        <span class="hint" id="comparHint">Périodes de durée identique, cumulées jusqu'à la date de référence</span>
+        <div class="seg" role="group" aria-label="Type de période">
+          <button type="button" data-gran="jour" aria-pressed="false">Jour</button>
+          <button type="button" data-gran="semaine" aria-pressed="false">Semaine</button>
+          <button type="button" data-gran="mois" aria-pressed="true">Mois</button>
+          <button type="button" data-gran="annee" aria-pressed="false">Année</button>
+        </div>
+      </header>
+      <div class="perf-grid" id="comparGrid"></div>
+    </section>
 
     <section class="grid">
       <article class="card span8" id="c-mois">
@@ -69,6 +103,45 @@
         <p class="mini">Montant moyen par vente (TND)</p>
         <div class="chart h130"><canvas id="remPanier"></canvas></div>
         <div class="tbl"></div>
+      </article>
+
+      <article class="card span6" id="c-prod-top">
+        <header>
+          <h2>Top 10 produits vendus</h2>
+          <div class="seg" role="group" aria-label="Critère de classement des produits">
+            <button type="button" data-critere="quantite" aria-pressed="true">Quantité</button>
+            <button type="button" data-critere="ca" aria-pressed="false">Chiffre d'affaires</button>
+          </div>
+        </header>
+        <ol class="rank" id="rankTop"></ol>
+      </article>
+      <article class="card span6" id="c-prod-flop">
+        <header><h2>Produits les moins vendus</h2><span class="hint" id="prodHint"></span></header>
+        <ol class="rank" id="rankFlop"></ol>
+      </article>
+
+      <article class="card span6" id="c-classement">
+        <header><h2>Classement des magasins</h2><span class="hint">Par chiffre d'affaires</span></header>
+        <ol class="rank" id="rankMag"></ol>
+      </article>
+      <article class="card span6" id="c-segments">
+        <header><h2>Clients : nouveaux, fidèles, inactifs</h2><span class="hint" id="segHint"></span></header>
+        <div class="dist" id="segDist" role="img" aria-label="Répartition des clients par segment"></div>
+        <div class="seglist" id="segList"></div>
+        <div class="tbl-open" id="segClients"></div>
+      </article>
+
+      <article class="card span12" id="c-faibles">
+        <header>
+          <h2>Les moins performantes</h2>
+          <span class="hint">Du chiffre d'affaires le plus faible au plus élevé</span>
+          <div class="seg" role="group" aria-label="Niveau d'analyse">
+            <button type="button" data-niveau="categorie" aria-pressed="true">Catégories</button>
+            <button type="button" data-niveau="sous_categorie" aria-pressed="false">Sous-catégories</button>
+          </div>
+        </header>
+        <ol class="rank" id="rank"></ol>
+        <div class="empty-line" id="rankEmpty" hidden>Aucune donnée pour ces filtres</div>
       </article>
     </section>
   </main>

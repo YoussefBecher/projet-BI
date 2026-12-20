@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,10 @@ class Settings(BaseSettings):
 
     # Si défini, toutes les routes /api/v1 exigent l'en-tête X-API-Key.
     api_key: str | None = None
+
+    # Objectif mensuel de chiffre d'affaires (TND), valeur par défaut du tableau de bord.
+    # Les données sources ne contiennent aucun objectif : à adapter à l'activité.
+    objectif_mensuel: float = Field(default=130_000, ge=0)
 
     # Liste JSON, ex. CORS_ORIGINS=["http://localhost:3000"]
     cors_origins: list[str] = ["*"]

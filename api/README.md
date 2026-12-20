@@ -8,14 +8,15 @@ Excel bruts → Talend (ETL) → fichiers *_clean.xlsx → MySQL dw_ventes → A
 ```
 
 ## Fonctionnalités
-- **Tableau de bord web** sur `/` (thème sombre) : 5 KPI, 7 graphiques, filtres période / catégorie / magasin, vue « Tableau » accessible sur chaque graphique ; il consomme l'API `/api/v1`, sans données en dur et sans CDN (Chart.js embarqué, licence MIT)
-- 7 endpoints analytiques (KPI, CA par année / mois / magasin / catégorie, top clients, impact des remises)
+- **Tableau de bord web** sur `/` (thème sombre) : 5 KPI, 7 graphiques, bloc **Performance mensuelle** (objectif, taux de réalisation, écart, comparaison avec le mois précédent et l'année précédente, évolution en %), classement des catégories les moins performantes, boutons d'export PDF et Excel, filtres période / catégorie / magasin, vue « Tableau » accessible sur chaque graphique ; il consomme l'API `/api/v1`, sans données en dur et sans CDN (Chart.js embarqué, licence MIT)
+- 9 endpoints analytiques (KPI, CA par année / mois / magasin / catégorie, top clients, impact des remises, performance mensuelle, catégories les moins performantes)
+- Exports serveur `/export/pdf` et `/export/excel` (mêmes filtres ; le classeur Excel contient un onglet Performance avec formules recalculables et le détail des ventes)
 - Filtres communs : `date_debut`, `date_fin`, `categorie`, `id_magasin`
 - Consultation paginée des ventes, clients, produits, magasins
 - Authentification optionnelle par clé (`X-API-Key`), CORS configurable, lecture seule (GET uniquement)
 - Santé : `/health` (liveness) et `/health/ready` (teste la base) ; journaux avec `X-Request-ID` et durée
 - Erreurs JSON cohérentes (401, 404, 422, 503) ; documentation OpenAPI automatique sur `/docs`
-- 25 tests automatisés, lint `ruff`, CI GitHub Actions, image Docker non-root
+- 39 tests automatisés, lint `ruff`, CI GitHub Actions, image Docker non-root
 
 ## Prérequis
 Python 3.11+ et la base `dw_ventes` chargée (scripts dans `sql/`).
@@ -24,7 +25,7 @@ Python 3.11+ et la base `dw_ventes` chargée (scripts dans `sql/`).
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt   # inclut openpyxl et reportlab (exports)
 copy .env.example .env
 uvicorn app.main:app --reload
 ```
@@ -48,6 +49,9 @@ docker compose up --build        # base + API sur http://localhost:8000
 | GET | `/ventes/par-annee` · `/par-mois` · `/par-magasin` · `/par-categorie` | CA agrégé |
 | GET | `/clients/top?limit=10` | Meilleurs clients |
 | GET | `/remises/impact` | Effet du taux de remise |
+| GET | `/performance/mensuelle?annee=&mois=&objectif=` | CA du mois, taux de réalisation, écart, comparaison mois précédent et année précédente (dernier mois complet par défaut) |
+| GET | `/categories/moins-performantes?limit=3&niveau=categorie` | Catégories ou sous-catégories au plus faible CA |
+| GET | `/export/pdf`, `/export/excel` | Rapport PDF / classeur Excel (filtres + `annee`, `mois`, `objectif`) |
 | GET | `/ventes`, `/ventes/{id}` | Ventes paginées / détail |
 | GET | `/clients`, `/clients/{id}`, `/produits`, `/magasins` | Référentiels |
 
@@ -57,6 +61,8 @@ curl "http://127.0.0.1:8000/api/v1/kpis"
 curl "http://127.0.0.1:8000/api/v1/ventes/par-annee?categorie=Informatique"
 curl -H "X-API-Key: MA_CLE" "http://127.0.0.1:8000/api/v1/clients/top?limit=5&id_magasin=M01"
 ```
+L'objectif mensuel par défaut se règle avec `OBJECTIF_MENSUEL` dans `.env` (130 000 TND) ; les données sources ne contiennent aucun objectif, c'est une hypothèse à adapter. Un mois dont les données s'arrêtent avant la fin est signalé « partiel ».
+
 Valeurs attendues sans filtre : CA 7 770 823 TND, 1 000 ventes, 428 clients actifs.
 
 ## Tests et qualité

@@ -55,6 +55,10 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         ms = (time.perf_counter() - start) * 1000
         response.headers["X-Request-ID"] = request_id
+        # La page et ses fichiers (JS, CSS) sont revalidés à chaque chargement : après une
+        # mise à jour, le navigateur ne garde jamais une ancienne version en cache.
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
         logger.info(
             "%s %s -> %s (%.1f ms) rid=%s",
             request.method, request.url.path, response.status_code, ms, request_id,

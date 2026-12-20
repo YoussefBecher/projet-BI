@@ -112,6 +112,137 @@ class ImpactRemise(BaseModel):
     panier_moyen: float
 
 
+class Variation(BaseModel):
+    periode: str = Field(description="Période de référence, ex. « Novembre 2024 »")
+    ca: float = Field(description="CA de la période de référence (TND)")
+    ecart: float = Field(description="CA du mois moins CA de référence (TND)")
+    variation_pct: float | None = Field(
+        description="Évolution en % (+ hausse / - baisse) ; null si la référence est à 0"
+    )
+
+
+class PerformanceMensuelle(BaseModel):
+    annee: int
+    mois: int = Field(ge=1, le=12)
+    nom_mois: str
+    ca: float = Field(description="Chiffre d'affaires du mois (TND)")
+    nb_ventes: int
+    objectif: float = Field(description="Objectif mensuel de CA (TND)")
+    taux_realisation_pct: float | None = Field(
+        description="CA / objectif en % ; null si l'objectif est 0"
+    )
+    ecart_objectif: float = Field(description="CA moins objectif (TND) ; négatif = sous l'objectif")
+    partiel: bool = Field(
+        description="Vrai si les données s'arrêtent avant la fin de ce mois : "
+        "les comparaisons avec des mois entiers sont alors à interpréter avec prudence"
+    )
+    donnees_jusqu_au: date | None = Field(description="Date de la dernière vente de l'entrepôt")
+    mois_precedent: Variation
+    annee_precedente: Variation
+
+
+class CategorieFaible(BaseModel):
+    categorie: str
+    sous_categorie: str | None = None
+    ca: float
+    nb_ventes: int
+    part_ca_pct: float = Field(description="Part du CA total filtré, en %")
+
+
+# --- Analyses avancées -------------------------------------------------------
+class PeriodeCa(BaseModel):
+    debut: date
+    fin: date
+    libelle: str
+    ca: float = Field(description="Chiffre d'affaires de la période (TND)")
+    nb_ventes: int
+
+
+class PeriodeComparee(PeriodeCa):
+    ecart: float = Field(description="CA de la période en cours moins celui-ci (TND)")
+    variation_pct: float | None = Field(
+        description="Évolution en % (+ hausse / - baisse) ; null si cette période est à 0"
+    )
+
+
+class ComparaisonPeriodes(BaseModel):
+    granularite: str
+    date_reference: date = Field(description="Les périodes sont cumulées jusqu'à cette date")
+    courante: PeriodeCa
+    precedente: PeriodeComparee
+    annee_precedente: PeriodeComparee | None = Field(
+        description="Même période un an plus tôt ; null pour la granularité « annee »"
+    )
+
+
+class ProduitVendu(BaseModel):
+    produit_id: str
+    nom_produit: str
+    categorie: str | None = None
+    marque: str | None = None
+    quantite: int
+    ca: float
+    nb_ventes: int
+
+
+class PerformanceProduits(BaseModel):
+    critere: str
+    top: list[ProduitVendu]
+    flop: list[ProduitVendu] = Field(
+        description="Produits vendus au moins une fois, du moins vendu au plus vendu"
+    )
+    total_produits: int
+    produits_vendus: int
+    produits_sans_vente: int
+
+
+class MagasinClasse(BaseModel):
+    rang: int
+    id_magasin: str
+    nom_magasin: str
+    ville: str | None = None
+    ca: float
+    nb_ventes: int
+    part_ca_pct: float
+    panier_moyen: float
+    ecart_moyenne_pct: float | None = Field(
+        description="CA par rapport à la moyenne des magasins, en %"
+    )
+
+
+class SegmentClients(BaseModel):
+    segment: str
+    libelle: str
+    definition: str
+    nb_clients: int
+    part_pct: float
+    ca: float
+    part_ca_pct: float
+
+
+class SegmentationClients(BaseModel):
+    date_reference: date
+    jours_nouveau: int
+    jours_inactif: int
+    min_achats: int
+    total_clients_actifs: int
+    clients_sans_achat: int | None = Field(
+        description="Clients inscrits sans achat ; null si un filtre catégorie ou magasin est actif"
+    )
+    segments: list[SegmentClients]
+
+
+class ClientSegment(BaseModel):
+    id_client: str
+    nom_client: str
+    ville: str | None = None
+    nb_achats: int
+    premier_achat: date
+    dernier_achat: date
+    ca: float
+    jours_depuis_dernier_achat: int
+
+
 class HealthOut(BaseModel):
     status: str
     version: str

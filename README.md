@@ -23,8 +23,8 @@ flowchart LR
 |---|---|---|
 | ETL | Talend Open Studio 6.3 | 50 doublons clients supprimés (550 → 500), âges calculés, genres normalisés, 4 formats de dates harmonisés, conversion EUR → TND (1 € = 3,4 TND), identifiants magasins générés, `Montant_Vente = Prix × Quantité × (1 − Remise)`, dimension Temps (2 192 jours) |
 | Entrepôt | MySQL / MariaDB | 1 table de faits (`fact_ventes`) et 4 dimensions, clés étrangères, scripts de création, de chargement et de contrôle (`api/sql/`) |
-| API | FastAPI, SQLAlchemy | 13 endpoints en lecture seule, filtres période / catégorie / magasin, pagination, clé d'API optionnelle, 25 tests |
-| Interface | HTML, CSS, JS, Chart.js | Tableau de bord sombre servi par l'API, avec filtres et vue « Tableau » accessible |
+| API | FastAPI, SQLAlchemy | 17 endpoints en lecture seule, filtres période / catégorie / magasin, pagination, performance mensuelle (objectif, écart, comparaisons), exports PDF et Excel, clé d'API optionnelle, 39 tests |
+| Interface | HTML, CSS, JS, Chart.js | Tableau de bord sombre servi par l'API : filtres, suivi de l'objectif mensuel, catégories les moins performantes, exports, vue « Tableau » accessible |
 | Reporting | Tableau Public | 4 KPI, 6 visuels, 3 filtres interactifs |
 
 ## Tableau Public
@@ -56,7 +56,7 @@ Avec Docker : `cd api && docker compose up --build`. Détails complets dans [api
 
 ```
 api/       API FastAPI, tableau de bord web, scripts SQL, tests, Dockerfile
-talend/    projet Talend exporté (à ajouter)
+talend/    projet Talend exporté
 docs/      captures d'écran
 .github/   intégration continue (ruff + pytest)
 ```
@@ -64,5 +64,7 @@ docs/      captures d'écran
 ## Limites assumées
 
 - Les données viennent de l'énoncé et sont volontairement imparfaites (pas de contexte de production).
+- L'objectif mensuel est une hypothèse de configuration (`OBJECTIF_MENSUEL`) : les données sources n'en contiennent pas.
+- Les données s'arrêtent le 09/11/2025 : novembre 2025 est signalé comme mois partiel.
 - Tableau Public lit les fichiers Excel nettoyés : il ne se connecte ni à MySQL ni à l'API.
 - Pas d'historisation des changements (SCD) ni de chargement incrémental.
