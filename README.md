@@ -1,4 +1,6 @@
-# Pipeline BI Ventes : Talend → MySQL → API FastAPI → Dashboards
+﻿# Pipeline BI Ventes : Talend → MySQL → API FastAPI → Dashboards
+
+🇫🇷 Français · 🇬🇧 [English](api/README.en.md) : tableau de bord, API et exports PDF / Excel bilingues (bouton FR / EN).
 
 Projet académique (mini-projet BI), étendu avec un entrepôt MySQL et une API REST pour couvrir toute la chaîne décisionnelle.
 
@@ -68,3 +70,4 @@ docs/      captures d'écran
 - Les données s'arrêtent le 09/11/2025 : novembre 2025 est signalé comme mois partiel.
 - Tableau Public lit les fichiers Excel nettoyés : il ne se connecte ni à MySQL ni à l'API.
 - Pas d'historisation des changements (SCD) ni de chargement incrémental.
+

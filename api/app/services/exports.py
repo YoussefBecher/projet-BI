@@ -13,14 +13,16 @@ from openpyxl.utils import get_column_letter
 from reportlab.graphics.charts.barcharts import VerticalBarChart
 from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Table, TableStyle
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import Magasin
-from app.services import analyses, analytics
+from app.core import i18n
+from app.core.config import get_settings
+from app.core.i18n import tr
+from app.db.models import Magasin, Vente
+from app.services import analyses, analytics, pilotage, qualite
 from app.services.analytics import Filtres
 
 EXPORT_MAX_VENTES = 50_000  # plafond de lignes de détail dans l'export Excel
@@ -31,13 +33,22 @@ PDF = "application/pdf"
 
 # --- Collecte ---------------------------------------------------------------------
 def collecter(
-    db: Session, f: Filtres, annee: int | None, mois: int | None, objectif: float
+    db: Session,
+    f: Filtres,
+    annee: int | None,
+    mois: int | None,
+    objectif: float,
+    lang: str = "fr",
 ) -> dict:
+    i18n.utiliser(lang)
+    lang = i18n.courante()
     cible = (
         (annee, mois) if annee and mois else analytics.dernier_mois(db, f.categorie, f.id_magasin)
     )
     perf = (
-        analytics.performance_mensuelle(db, cible[0], cible[1], objectif, f.categorie, f.id_magasin)
+        analytics.performance_mensuelle(
+            db, cible[0], cible[1], objectif, f.categorie, f.id_magasin, lang
+        )
         if cible
         else None
     )
@@ -45,14 +56,32 @@ def collecter(
     ref = analyses.date_reference_par_defaut(db)
     comparaisons = (
         {
-            g: analyses.comparer_periodes(db, g, ref, f.categorie, f.id_magasin)
+            g: analyses.comparer_periodes(db, g, ref, f.categorie, f.id_magasin, lang)
             for g in analyses.GRANULARITES
         }
         if ref
         else {}
     )
     produits = analyses.performance_produits(db, f, "ca", 10)
+    cfg = get_settings()
+    debut = db.scalar(select(func.min(Vente.date_vente)))
     return {
+        "lang": lang,
+        "date_debut": f.date_debut,
+        "date_fin": f.date_fin,
+        "plage_donnees": (debut, analytics.derniere_vente(db)) if debut else None,
+        "previsions": pilotage.previsions(db, 6, f.categorie, f.id_magasin, lang),
+        "alertes": pilotage.alertes(
+            db,
+            objectif,
+            f.categorie,
+            f.id_magasin,
+            cfg.alerte_baisse_attention_pct,
+            cfg.alerte_baisse_critique_pct,
+            cfg.alerte_objectif_critique_pct,
+            lang,
+        ),
+        "qualite": qualite.controler(db, lang),
         "genere_le": datetime.now(),
         "filtres": _decrire_filtres(f, magasin.nom_magasin if magasin else None),
         "kpis": analytics.kpis(db, f),
@@ -71,7 +100,9 @@ def collecter(
         "produits_qte": analyses.performance_produits(db, f, "quantite", 10),
         "classement": analyses.classement_magasins(db, f),
         "segments": (
-            analyses.segmenter_clients(db, ref, categorie=f.categorie, id_magasin=f.id_magasin)
+            analyses.segmenter_clients(
+                db, ref, categorie=f.categorie, id_magasin=f.id_magasin, lang=lang
+            )
             if ref
             else None
         ),
@@ -79,34 +110,38 @@ def collecter(
 
 
 def _jour(d: date) -> str:
-    return d.strftime("%d/%m/%Y")
+    return i18n.jour(i18n.courante(), d)
 
 
 def _decrire_filtres(f: Filtres, nom_magasin: str | None) -> list[tuple[str, str]]:
     if f.date_debut and f.date_fin:
-        periode = f"du {_jour(f.date_debut)} au {_jour(f.date_fin)}"
+        periode = tr("du {a} au {b}", a=_jour(f.date_debut), b=_jour(f.date_fin))
     elif f.date_debut:
-        periode = f"à partir du {_jour(f.date_debut)}"
+        periode = tr("à partir du {a}", a=_jour(f.date_debut))
     elif f.date_fin:
-        periode = f"jusqu'au {_jour(f.date_fin)}"
+        periode = tr("jusqu'au {a}", a=_jour(f.date_fin))
     else:
-        periode = "toutes les dates"
-    magasin = "tous"
+        periode = tr("toutes les dates")
+    magasin = tr("tous")
     if f.id_magasin:
         magasin = f"{nom_magasin} ({f.id_magasin})" if nom_magasin else f.id_magasin
-    return [("Période", periode), ("Catégorie", f.categorie or "toutes"), ("Magasin", magasin)]
+    return [
+        (tr("Période"), periode),
+        (tr("Catégorie"), f.categorie or tr("toutes")),
+        (tr("Magasin"), magasin),
+    ]
 
 
 def _nombre(v: float, decimales: int = 0) -> str:
-    return f"{v:,.{decimales}f}".replace(",", "\u00a0").replace(".", ",")
+    return i18n.nombre(i18n.courante(), v, decimales)
 
 
 def _signe(v: float, decimales: int = 0) -> str:
-    return ("+" if v > 0 else "") + _nombre(v, decimales).replace("-", "-")
+    return ("+" if v > 0 else "") + _nombre(v, decimales)
 
 
 def _pct(v: float | None) -> str:
-    return "n/d" if v is None else f"{_signe(v, 1)} %"
+    return tr("n/d") if v is None else f"{_signe(v, 1)}{i18n.pct_suffixe()}"
 
 
 # --- Excel ------------------------------------------------------------------------
@@ -156,17 +191,47 @@ def _largeurs(ws) -> None:
         ws.column_dimensions[lettre].width = min(max(longueur + 3, 12), 42)
 
 
+_NIVEAUX = {
+    "critique": lambda: tr("Critique"),
+    "attention": lambda: tr("Attention"),
+    "info": lambda: tr("Information"),
+}
+_SEVERITES = {
+    "erreur": lambda: tr("Erreur"),
+    "avertissement": lambda: tr("Avertissement"),
+    "ok": lambda: tr("Ok"),
+}
+_GRANULARITE = {
+    "jour": lambda: tr("Jour"),
+    "semaine": lambda: tr("Semaine"),
+    "mois": lambda: tr("Mois"),
+    "annee": lambda: tr("Année"),
+}
+
+
+def _date_heure(d: datetime) -> str:
+    if i18n.courante() == "fr":
+        return d.strftime("%d/%m/%Y %H:%M")
+    return f"{i18n.jour('en', d.date())} {d:%H:%M}"
+
+
 def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
     wb = Workbook()
     TND = "#,##0.00"
+    nd = tr("n/d")
     ENT = "#,##0"
-    gen = data["genere_le"].strftime("%d/%m/%Y %H:%M")
+    i18n.utiliser(data.get("lang"))
+    gen = _date_heure(data["genere_le"])
 
     # Résumé
     ws = wb.active
-    ws.title = "Résumé"
-    r = _titre(ws, "Ventes BI : export du tableau de bord", f"Généré le {gen} · montants en TND")
-    ws.cell(row=r, column=1, value="Filtres appliqués").font = Font(bold=True)
+    ws.title = tr("Résumé")
+    r = _titre(
+        ws,
+        tr("Ventes BI : export du tableau de bord"),
+        tr("Généré le {gen} · montants en TND", gen=gen),
+    )
+    ws.cell(row=r, column=1, value=tr("Filtres appliqués")).font = Font(bold=True)
     for i, (k, v) in enumerate(data["filtres"], start=r + 1):
         ws.cell(row=i, column=1, value=k)
         ws.cell(row=i, column=2, value=v)
@@ -174,13 +239,13 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
     r = _tableau(
         ws,
         r + 5,
-        ["Indicateur", "Valeur"],
+        [tr("Indicateur"), tr("Valeur")],
         [
-            ["Chiffre d'affaires (TND)", k["ca_total"]],
-            ["Nombre de ventes", k["nb_ventes"]],
-            ["Panier moyen (TND)", k["panier_moyen"]],
-            ["Clients actifs", k["clients_actifs"]],
-            ["Remises accordées (TND)", k["remises_accordees"]],
+            [tr("Chiffre d'affaires (TND)"), k["ca_total"]],
+            [tr("Nombre de ventes"), k["nb_ventes"]],
+            [tr("Panier moyen (TND)"), k["panier_moyen"]],
+            [tr("Clients actifs"), k["clients_actifs"]],
+            [tr("Remises accordées (TND)"), k["remises_accordees"]],
         ],
         {2: TND},
     )
@@ -192,19 +257,22 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
     # l'objectif (cellule jaune) puisse être modifié directement dans Excel.
     p = data["perf"]
     if p:
-        ws = wb.create_sheet("Performance mensuelle")
-        note = "L'objectif (cellule jaune) peut être modifié : les formules se recalculent."
+        ws = wb.create_sheet(tr("Performance mensuelle"))
+        note = tr("L'objectif (cellule jaune) peut être modifié : les formules se recalculent.")
         if p["partiel"]:
-            note = f"Mois partiel : données jusqu'au {_jour(p['donnees_jusqu_au'])}. " + note
-        _titre(ws, f"Performance de {p['nom_mois']} {p['annee']}", note)
+            note = (
+                tr("Mois partiel : données jusqu'au {jour}. ", jour=_jour(p["donnees_jusqu_au"]))
+                + note
+            )
+        _titre(ws, tr("Performance de {mois} {annee}", mois=p["nom_mois"], annee=p["annee"]), note)
         lignes = [
-            ("Chiffre d'affaires (TND)", p["ca"]),
-            ("Objectif mensuel (TND)", p["objectif"]),
-            ("Taux de réalisation", '=IF(B5=0,"n/d",B4/B5)'),
-            ("Écart objectif / résultat (TND)", "=B4-B5"),
+            (tr("Chiffre d'affaires (TND)"), p["ca"]),
+            (tr("Objectif mensuel (TND)"), p["objectif"]),
+            (tr("Taux de réalisation"), '=IF(B5=0,"' + nd + '",B4/B5)'),
+            (tr("Écart objectif / résultat (TND)"), "=B4-B5"),
         ]
         for i, (lib, val) in enumerate(lignes, start=4):
-            ws.cell(row=i, column=1, value=lib).font = Font(bold=True)
+            ws.cell(row=i, column=1, value=tr(lib)).font = Font(bold=True)
             ws.cell(row=i, column=2, value=val)
         ws["B4"].number_format = ws["B5"].number_format = ws["B7"].number_format = TND
         ws["B6"].number_format = "0.0%"
@@ -213,21 +281,27 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
         _tableau(
             ws,
             9,
-            ["Comparaison", "Période", "CA de référence (TND)", "Écart (TND)", "Évolution"],
+            [
+                tr("Comparaison"),
+                tr("Période"),
+                tr("CA de référence (TND)"),
+                tr("Écart (TND)"),
+                tr("Évolution"),
+            ],
             [
                 [
-                    "Mois précédent",
+                    tr("Mois précédent"),
                     mp["periode"],
                     mp["ca"],
                     "=$B$4-C10",
-                    '=IF(C10=0,"n/d",$B$4/C10-1)',
+                    '=IF(C10=0,"' + nd + '",$B$4/C10-1)',
                 ],
                 [
-                    "Année précédente",
+                    tr("Année précédente"),
                     ap["periode"],
                     ap["ca"],
                     "=$B$4-C11",
-                    '=IF(C11=0,"n/d",$B$4/C11-1)',
+                    '=IF(C11=0,"' + nd + '",$B$4/C11-1)',
                 ],
             ],
             {3: TND, 4: "+#,##0.00;-#,##0.00;0.00", 5: "+0.0%;-0.0%;0.0%"},
@@ -235,37 +309,37 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
         _largeurs(ws)
 
     def feuille(nom, titre, entetes, lignes, formats):
-        w = wb.create_sheet(nom)
-        r0 = _titre(w, titre, "Filtres : " + " · ".join(f"{a} {b}" for a, b in data["filtres"]))
+        w = wb.create_sheet(tr(nom))
+        r0 = _titre(w, titre, tr("Filtres : ") + " · ".join(f"{a} {b}" for a, b in data["filtres"]))
         _tableau(w, r0, entetes, lignes, formats)
         w.freeze_panes = w.cell(row=r0 + 1, column=1)
         _largeurs(w)
 
     feuille(
         "Par année",
-        "Chiffre d'affaires par année",
-        ["Année", "CA (TND)", "Ventes"],
+        tr("Chiffre d'affaires par année"),
+        [tr("Année"), tr("CA (TND)"), tr("Ventes")],
         [[x["annee"], x["ca"], x["nb_ventes"]] for x in data["par_annee"]],
         {2: TND, 3: ENT},
     )
     feuille(
         "Par mois",
-        "Chiffre d'affaires par mois (toutes années)",
-        ["Mois", "CA (TND)", "Ventes"],
+        tr("Chiffre d'affaires par mois (toutes années)"),
+        [tr("Mois"), tr("CA (TND)"), tr("Ventes")],
         [[x["nom_mois"], x["ca"], x["nb_ventes"]] for x in data["par_mois"]],
         {2: TND, 3: ENT},
     )
     feuille(
         "Par magasin",
-        "Chiffre d'affaires par magasin",
-        ["Code", "Magasin", "CA (TND)", "Ventes"],
+        tr("Chiffre d'affaires par magasin"),
+        [tr("Code"), tr("Magasin"), tr("CA (TND)"), tr("Ventes")],
         [[x["id_magasin"], x["nom_magasin"], x["ca"], x["nb_ventes"]] for x in data["par_magasin"]],
         {3: TND, 4: ENT},
     )
     feuille(
         "Par catégorie",
-        "Chiffre d'affaires par catégorie",
-        ["Catégorie", "Sous-catégorie", "CA (TND)"],
+        tr("Chiffre d'affaires par catégorie"),
+        [tr("Catégorie"), tr("Sous-catégorie"), tr("CA (TND)")],
         [[x["categorie"], x["sous_categorie"], x["ca"]] for x in data["par_categorie"]],
         {3: TND},
     )
@@ -273,14 +347,14 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
         lignes = []
         for g, d in data["comparaisons"].items():
             for nom, p in (
-                ("En cours", d["courante"]),
-                ("Précédente", d["precedente"]),
-                ("Année précédente", d["annee_precedente"]),
+                (tr("En cours"), d["courante"]),
+                (tr("Précédente"), d["precedente"]),
+                (tr("Année précédente"), d["annee_precedente"]),
             ):
                 if p:
                     lignes.append(
                         [
-                            g.capitalize(),
+                            _GRANULARITE[g](),
                             nom,
                             p["libelle"],
                             p["ca"],
@@ -291,20 +365,27 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
                     )
         feuille(
             "Comparaison périodes",
-            f"Comparaison des périodes au {_jour(data['date_reference'])}",
+            tr("Comparaison des périodes au {jour}", jour=_jour(data["date_reference"])),
             [
-                "Granularité",
-                "Période",
-                "Dates",
-                "CA (TND)",
-                "Ventes",
-                "Écart (TND)",
-                "Variation (%)",
+                tr("Granularité"),
+                tr("Période"),
+                tr("Dates"),
+                tr("CA (TND)"),
+                tr("Ventes"),
+                tr("Écart (TND)"),
+                tr("Variation (%)"),
             ],
             lignes,
             {4: TND, 5: ENT, 6: "+#,##0.00;-#,##0.00;0.00", 7: "+0.0;-0.0;0.0"},
         )
-    ent_p = ["Produit", "Catégorie", "Marque", "Quantité", "CA (TND)", "Ventes"]
+    ent_p = [
+        tr("Produit"),
+        tr("Catégorie"),
+        tr("Marque"),
+        tr("Quantité"),
+        tr("CA (TND)"),
+        tr("Ventes"),
+    ]
     ligne_p = lambda x: [  # noqa: E731
         x["nom_produit"],
         x["categorie"],
@@ -316,38 +397,41 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
     fmt_p = {4: ENT, 5: TND, 6: ENT}
     feuille(
         "Top produits",
-        "Top 10 produits (par chiffre d'affaires)",
+        tr("Top 10 produits (par chiffre d'affaires)"),
         ent_p,
         [ligne_p(x) for x in data["produits"]["top"]],
         fmt_p,
     )
     feuille(
         "Top produits qté",
-        "Top 10 produits (par quantité)",
+        tr("Top 10 produits (par quantité)"),
         ent_p,
         [ligne_p(x) for x in data["produits_qte"]["top"]],
         fmt_p,
     )
     feuille(
         "Produits les moins vendus",
-        f"Produits les moins vendus ({data['produits']['produits_sans_vente']} sans aucune vente "
-        f"sur {data['produits']['total_produits']})",
+        tr(
+            tr("Produits les moins vendus ({sans} sans aucune vente sur {total})"),
+            sans=data["produits"]["produits_sans_vente"],
+            total=data["produits"]["total_produits"],
+        ),
         ent_p,
         [ligne_p(x) for x in data["produits_qte"]["flop"]],
         fmt_p,
     )
     feuille(
         "Classement magasins",
-        "Classement des magasins par chiffre d'affaires",
+        tr("Classement des magasins par chiffre d'affaires"),
         [
-            "Rang",
-            "Magasin",
-            "Ville",
-            "CA (TND)",
-            "Ventes",
-            "Part du CA (%)",
-            "Panier moyen",
-            "Écart / moyenne (%)",
+            tr("Rang"),
+            tr("Magasin"),
+            tr("Ville"),
+            tr("CA (TND)"),
+            tr("Ventes"),
+            tr("Part du CA (%)"),
+            tr("Panier moyen"),
+            tr("Écart / moyenne (%)"),
         ],
         [
             [
@@ -367,8 +451,15 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
     if data["segments"]:
         feuille(
             "Segments clients",
-            f"Segments de clients au {_jour(data['segments']['date_reference'])}",
-            ["Segment", "Définition", "Clients", "Part (%)", "CA (TND)", "Part du CA (%)"],
+            tr("Segments de clients au {jour}", jour=_jour(data["segments"]["date_reference"])),
+            [
+                tr("Segment"),
+                tr("Définition"),
+                tr("Clients"),
+                tr("Part (%)"),
+                tr("CA (TND)"),
+                tr("Part du CA (%)"),
+            ],
             [
                 [
                     x["libelle"],
@@ -382,17 +473,70 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
             ],
             {3: ENT, 4: "0.0", 5: TND, 6: "0.0"},
         )
+    pv = data.get("previsions")
+    if pv:
+        feuille(
+            "Prévisions",
+            tr(
+                tr("Prévisions du CA mensuel (modèle : {modele}, fiabilité {fiab})"),
+                modele=pv["modele_libelle"],
+                fiab=pv["fiabilite_libelle"],
+            ),
+            [tr("Mois"), tr("Prévision (TND)"), tr("Bas 80 % (TND)"), tr("Haut 80 % (TND)")],
+            [[x["libelle"], x["ca"], x["bas"], x["haut"]] for x in pv["previsions"]],
+            {2: TND, 3: TND, 4: TND},
+        )
+    al = data.get("alertes")
+    if al:
+        feuille(
+            "Alertes",
+            tr("Alertes sur {periode}", periode=al["periode"]),
+            [tr("Niveau"), tr("Alerte"), tr("Détail")],
+            [[_NIVEAUX[a["niveau"]](), a["titre"], a["detail"]] for a in al["alertes"]],
+            {},
+        )
+    q = data.get("qualite")
+    if q:
+        feuille(
+            "Qualité des données",
+            tr(
+                tr("Qualité : score {score} % ({ok}/{n})"),
+                score=_nombre(q["score_pct"], 1),
+                ok=q["nb_reussis"],
+                n=q["nb_controles"],
+            ),
+            [
+                tr("Famille"),
+                tr("Contrôle"),
+                tr("Niveau"),
+                tr("Anomalies"),
+                tr("Éléments contrôlés"),
+                tr("Exemples"),
+            ],
+            [
+                [
+                    q["familles"][c["famille"]],
+                    c["libelle"],
+                    _SEVERITES[c["severite"]](),
+                    c["nb_anomalies"],
+                    c["nb_controles"],
+                    ", ".join(c["exemples"]),
+                ]
+                for c in q["controles"]
+            ],
+            {4: ENT, 5: ENT},
+        )
     feuille(
         "Moins performantes",
-        "Catégories les moins performantes",
-        ["Catégorie", "CA (TND)", "Ventes", "Part du CA (%)"],
+        tr("Catégories les moins performantes"),
+        [tr("Catégorie"), tr("CA (TND)"), tr("Ventes"), tr("Part du CA (%)")],
         [[x["categorie"], x["ca"], x["nb_ventes"], x["part_ca_pct"]] for x in data["faibles"]],
         {2: TND, 3: ENT, 4: "0.0"},
     )
     feuille(
         "Sous-cat. faibles",
-        "Sous-catégories les moins performantes",
-        ["Catégorie", "Sous-catégorie", "CA (TND)", "Ventes", "Part du CA (%)"],
+        tr("Sous-catégories les moins performantes"),
+        [tr("Catégorie"), tr("Sous-catégorie"), tr("CA (TND)"), tr("Ventes"), tr("Part du CA (%)")],
         [
             [x["categorie"], x["sous_categorie"], x["ca"], x["nb_ventes"], x["part_ca_pct"]]
             for x in data["faibles_sous"]
@@ -401,40 +545,40 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
     )
     feuille(
         "Top clients",
-        "Top 10 clients",
-        ["Code", "Client", "CA (TND)", "Ventes"],
+        tr("Top 10 clients"),
+        [tr("Code"), tr("Client"), tr("CA (TND)"), tr("Ventes")],
         [[x["id_client"], x["nom_client"], x["ca"], x["nb_ventes"]] for x in data["top_clients"]],
         {3: TND, 4: ENT},
     )
     feuille(
         "Remises",
-        "Impact des remises",
-        ["Remise", "Ventes", "CA (TND)", "Montant moyen (TND)"],
+        tr("Impact des remises"),
+        [tr("Remise"), tr("Ventes"), tr("CA (TND)"), tr("Montant moyen (TND)")],
         [[x["remise"], x["nb_ventes"], x["ca"], x["panier_moyen"]] for x in data["remises"]],
         {1: "0%", 2: ENT, 3: TND, 4: TND},
     )
 
     total, ventes = analytics.lister_ventes(db, f, EXPORT_MAX_VENTES, 0)
-    w = wb.create_sheet("Ventes")
+    w = wb.create_sheet(tr("Ventes"))
     note = (
-        f"{total} ventes"
+        tr("{total} ventes", total=total)
         if total <= EXPORT_MAX_VENTES
-        else f"{EXPORT_MAX_VENTES} ventes sur {total} (plafond d'export)"
+        else tr("{max} ventes sur {total} (plafond d'export)", max=EXPORT_MAX_VENTES, total=total)
     )
-    r0 = _titre(w, "Détail des ventes", note)
+    r0 = _titre(w, tr("Détail des ventes"), note)
     _tableau(
         w,
         r0,
         [
-            "Vente",
-            "Date",
-            "Magasin",
-            "Client",
-            "Produit",
-            "Prix unitaire (TND)",
-            "Quantité",
-            "Remise",
-            "Montant (TND)",
+            tr("Vente"),
+            tr("Date"),
+            tr("Magasin"),
+            tr("Client"),
+            tr("Produit"),
+            tr("Prix unitaire (TND)"),
+            tr("Quantité"),
+            tr("Remise"),
+            tr("Montant (TND)"),
         ],
         [
             [
@@ -450,7 +594,7 @@ def construire_excel(db: Session, f: Filtres, data: dict) -> bytes:
             ]
             for v in ventes
         ],
-        {2: "dd/mm/yyyy", 6: TND, 8: "0%", 9: TND},
+        {2: tr("dd/mm/yyyy"), 6: TND, 8: "0%", 9: TND},
     )
     w.freeze_panes = w.cell(row=r0 + 1, column=1)
     w.auto_filter.ref = f"A{r0}:I{r0 + len(ventes)}"
@@ -471,7 +615,8 @@ def _tableau_pdf(
     entetes: list[str], lignes: list[list], largeurs: list[float], gauche: int = 1
 ) -> Table:
     """`gauche` : nombre de colonnes de texte alignées à gauche (les autres sont des nombres)."""
-    data = [entetes] + [[str(c) for c in r] for r in lignes]
+    # Les cellules peuvent être des Paragraph (texte long qui passe à la ligne).
+    data = [entetes] + [[c if hasattr(c, "wrap") else str(c) for c in r] for r in lignes]
     t = Table(data, colWidths=largeurs, repeatRows=1)
     t.setStyle(
         TableStyle(
@@ -509,247 +654,3 @@ def _graphique_annees(rows: list[dict]) -> Drawing:
     ch.barWidth = 18
     d.add(ch)
     return d
-
-
-def construire_pdf(data: dict) -> bytes:
-    buf = BytesIO()
-    doc = SimpleDocTemplate(
-        buf,
-        pagesize=A4,
-        leftMargin=2 * cm,
-        rightMargin=2 * cm,
-        topMargin=1.8 * cm,
-        bottomMargin=1.8 * cm,
-        title="Ventes BI : rapport",
-        author="API Ventes BI",
-    )
-    base = getSampleStyleSheet()
-    h1 = ParagraphStyle(
-        "h1", parent=base["Title"], alignment=0, fontSize=20, textColor=_NUIT, spaceAfter=2
-    )
-    h2 = ParagraphStyle(
-        "h2", parent=base["Heading2"], fontSize=13, textColor=_NUIT, spaceBefore=14, spaceAfter=6
-    )
-    meta = ParagraphStyle("meta", parent=base["Normal"], fontSize=9, textColor=_GRIS, leading=13)
-    corps = ParagraphStyle("corps", parent=base["Normal"], fontSize=9.5, leading=14)
-    L = 17 * cm
-
-    el = [
-        Paragraph("Ventes BI : rapport de performance", h1),
-        Paragraph(
-            f"Généré le {data['genere_le'].strftime('%d/%m/%Y à %H:%M')} · "
-            "montants en dinars tunisiens (TND)",
-            meta,
-        ),
-        Paragraph(" · ".join(f"<b>{a}</b> : {b}" for a, b in data["filtres"]), meta),
-        Spacer(1, 10),
-    ]
-
-    k = data["kpis"]
-    kp = Table(
-        [
-            ["Chiffre d'affaires", "Ventes", "Panier moyen", "Clients actifs", "Remises"],
-            [
-                _nombre(k["ca_total"]) + " TND",
-                _nombre(k["nb_ventes"]),
-                _nombre(k["panier_moyen"]) + " TND",
-                _nombre(k["clients_actifs"]),
-                _nombre(k["remises_accordees"]) + " TND",
-            ],
-        ],
-        colWidths=[L / 5] * 5,
-    )
-    kp.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f2f6fa")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), _GRIS),
-                ("FONTSIZE", (0, 0), (-1, 0), 8),
-                ("FONTSIZE", (0, 1), (-1, 1), 11),
-                ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
-                ("TEXTCOLOR", (0, 1), (-1, 1), _NUIT),
-                ("TOPPADDING", (0, 0), (-1, -1), 6),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                ("LINEAFTER", (0, 0), (-2, -1), 2, colors.white),
-            ]
-        )
-    )
-    el.append(kp)
-
-    p = data["perf"]
-    if p:
-        el.append(Paragraph(f"Performance de {p['nom_mois']} {p['annee']}", h2))
-        taux = (
-            "n/d"
-            if p["taux_realisation_pct"] is None
-            else f"{_nombre(p['taux_realisation_pct'], 1)} %"
-        )
-        verdict = "Objectif atteint" if p["ecart_objectif"] >= 0 else "Objectif non atteint"
-        mp, ap = p["mois_precedent"], p["annee_precedente"]
-        el.append(
-            Paragraph(
-                f"Chiffre d'affaires : <b>{_nombre(p['ca'])} TND</b> pour un objectif de "
-                f"{_nombre(p['objectif'])} TND, soit un taux de réalisation de <b>{taux}</b> "
-                f"({verdict.lower()}, écart de {_signe(p['ecart_objectif'])} TND).",
-                corps,
-            )
-        )
-        if p["partiel"]:
-            el.append(
-                Paragraph(
-                    f"<i>Mois partiel : les données s'arrêtent le {_jour(p['donnees_jusqu_au'])}. "
-                    "Les comparaisons avec des mois entiers sont à interpréter avec prudence.</i>",
-                    meta,
-                )
-            )
-        el.append(Spacer(1, 6))
-        el.append(
-            _tableau_pdf(
-                ["Comparaison", "Période", "CA de référence", "Écart (TND)", "Évolution"],
-                [
-                    [
-                        "Mois précédent",
-                        mp["periode"],
-                        _nombre(mp["ca"]),
-                        _signe(mp["ecart"]),
-                        _pct(mp["variation_pct"]),
-                    ],
-                    [
-                        "Année précédente",
-                        ap["periode"],
-                        _nombre(ap["ca"]),
-                        _signe(ap["ecart"]),
-                        _pct(ap["variation_pct"]),
-                    ],
-                ],
-                [3.4 * cm, 3.6 * cm, 3.6 * cm, 3.2 * cm, 3.2 * cm],
-                gauche=2,
-            )
-        )
-
-    def section(titre, entetes, lignes, largeurs, avant=None, gauche=1):
-        if not lignes:
-            return
-        el.append(Paragraph(titre, h2))
-        if avant is not None:
-            el.append(avant)
-        el.append(_tableau_pdf(entetes, lignes, [x * cm for x in largeurs], gauche))
-
-    n = _nombre
-    section(
-        "Chiffre d'affaires par année",
-        ["Année", "CA (TND)", "Ventes"],
-        [[r["annee"], n(r["ca"]), n(r["nb_ventes"])] for r in data["par_annee"]],
-        [5, 6, 6],
-        avant=_graphique_annees(data["par_annee"]) if data["par_annee"] else None,
-    )
-    section(
-        "Chiffre d'affaires par magasin",
-        ["Magasin", "CA (TND)", "Ventes"],
-        [[r["nom_magasin"], n(r["ca"]), n(r["nb_ventes"])] for r in data["par_magasin"]],
-        [7, 5.5, 4.5],
-    )
-
-    cats: dict[str, float] = {}
-    for r in data["par_categorie"]:
-        cats[r["categorie"]] = cats.get(r["categorie"], 0) + r["ca"]
-    total = sum(cats.values()) or 1
-    section(
-        "Chiffre d'affaires par catégorie",
-        ["Catégorie", "CA (TND)", "Part"],
-        [
-            [c, n(v), f"{n(v / total * 100, 1)} %"]
-            for c, v in sorted(cats.items(), key=lambda x: -x[1])
-        ],
-        [7, 5.5, 4.5],
-    )
-    section(
-        "Catégories les moins performantes",
-        ["Catégorie", "CA (TND)", "Ventes", "Part du CA"],
-        [
-            [r["categorie"], n(r["ca"]), n(r["nb_ventes"]), f"{n(r['part_ca_pct'], 1)} %"]
-            for r in data["faibles"]
-        ],
-        [6, 4.5, 3, 3.5],
-    )
-    section(
-        "Sous-catégories les moins performantes",
-        ["Sous-catégorie", "Catégorie", "CA (TND)", "Part du CA"],
-        [
-            [r["sous_categorie"], r["categorie"], n(r["ca"]), f"{n(r['part_ca_pct'], 1)} %"]
-            for r in data["faibles_sous"]
-        ],
-        [5, 4.5, 4.5, 3],
-        gauche=2,
-    )
-    if data["comparaisons"]:
-        lib = {"jour": "Jour", "semaine": "Semaine", "mois": "Mois", "annee": "Année"}
-        lignes = []
-        for g, d in data["comparaisons"].items():
-            c = d["courante"]
-            for nom, p in (("précédente", d["precedente"]), ("an passé", d["annee_precedente"])):
-                if p:
-                    lignes.append(
-                        [lib[g], n(c["ca"]), f"{nom} : {n(p['ca'])}", _pct(p["variation_pct"])]
-                    )
-        section(
-            f"Comparaison des périodes (cumul au {_jour(data['date_reference'])})",
-            ["Période", "CA en cours", "Comparée à", "Évolution"],
-            lignes,
-            [3.5, 4, 6, 3.5],
-        )
-    lig = lambda x, q: [x["nom_produit"], n(x["quantite"]), n(x["ca"])]  # noqa: E731
-    section(
-        "Top 10 produits (par chiffre d'affaires)",
-        ["Produit", "Quantité", "CA (TND)"],
-        [lig(x, 0) for x in data["produits"]["top"]],
-        [8, 4, 5],
-    )
-    section(
-        f"Produits les moins vendus ({data['produits']['produits_sans_vente']} sans aucune vente)",
-        ["Produit", "Quantité", "CA (TND)"],
-        [lig(x, 0) for x in data["produits_qte"]["flop"][:5]],
-        [8, 4, 5],
-    )
-    section(
-        "Classement des magasins",
-        ["Rang", "Magasin", "CA (TND)", "Part du CA"],
-        [
-            [x["rang"], x["nom_magasin"], n(x["ca"]), f"{n(x['part_ca_pct'], 1)} %"]
-            for x in data["classement"]
-        ],
-        [2, 7, 4.5, 3.5],
-        gauche=1,
-    )
-    if data["segments"]:
-        section(
-            "Segments de clients",
-            ["Segment", "Clients", "Part", "Part du CA"],
-            [
-                [
-                    x["libelle"],
-                    n(x["nb_clients"]),
-                    f"{n(x['part_pct'], 1)} %",
-                    f"{n(x['part_ca_pct'], 1)} %",
-                ]
-                for x in data["segments"]["segments"]
-            ],
-            [6, 3.5, 3.5, 4],
-        )
-    section(
-        "Top 10 clients",
-        ["Client", "CA (TND)", "Ventes"],
-        [[r["nom_client"], n(r["ca"]), n(r["nb_ventes"])] for r in data["top_clients"]],
-        [7, 5.5, 4.5],
-    )
-
-    def pied(canvas, d):
-        canvas.saveState()
-        canvas.setFont("Helvetica", 8)
-        canvas.setFillColor(_GRIS)
-        canvas.drawString(2 * cm, 1.1 * cm, "Ventes BI · entrepôt dw_ventes")
-        canvas.drawRightString(A4[0] - 2 * cm, 1.1 * cm, f"Page {d.page}")
-        canvas.restoreState()
-
-    doc.build(el, onFirstPage=pied, onLaterPages=pied)
-    return buf.getvalue()

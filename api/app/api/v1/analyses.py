@@ -6,7 +6,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import filtres
+from app.api.deps import Lang, filtres
+from app.core.i18n import t
 from app.db.session import get_db
 from app.schemas.models import (
     ClientSegment,
@@ -32,10 +33,10 @@ Reference = Annotated[
 Segment = Literal["nouveau", "fidele", "occasionnel", "inactif"]
 
 
-def _reference(db: Session, ref: date | None) -> date:
+def _reference(db: Session, ref: date | None, lang: str = "fr") -> date:
     resolue = ref or analyses.date_reference_par_defaut(db)
     if resolue is None:
-        raise HTTPException(404, detail="Aucune vente dans l'entrepôt")
+        raise HTTPException(404, detail=t(lang, "err.aucune_vente_entrepot"))
     return resolue
 
 
@@ -72,11 +73,12 @@ def get_comparaison(
     date_reference: Reference = None,
     categorie: Categorie = None,
     id_magasin: Magasin = None,
+    lang: Lang = "fr",
 ):
     """Compare la période en cours à la précédente et à la même période l'an passé.
     Les périodes sont cumulées jusqu'à la date de référence et de durée identique."""
-    ref = _reference(db, date_reference)
-    return analyses.comparer_periodes(db, granularite, ref, categorie, id_magasin)
+    ref = _reference(db, date_reference, lang)
+    return analyses.comparer_periodes(db, granularite, ref, categorie, id_magasin, lang)
 
 
 @router.get(
@@ -114,8 +116,9 @@ def get_segments_clients(
     date_reference: Reference = None,
     categorie: Categorie = None,
     id_magasin: Magasin = None,
+    lang: Lang = "fr",
 ):
-    ref = _reference(db, date_reference)
+    ref = _reference(db, date_reference, lang)
     return analyses.segmenter_clients(
         db,
         ref,
@@ -124,6 +127,7 @@ def get_segments_clients(
         seuils.min_achats,
         categorie,
         id_magasin,
+        lang,
     )
 
 

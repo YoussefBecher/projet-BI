@@ -24,6 +24,10 @@
         <p class="sub">Entrepôt <code>dw_ventes</code> · montants en dinars tunisiens (TND)</p>
       </div>
       <div class="tools">
+        <div class="seg lang" role="group" aria-label="Langue / Language">
+          <button type="button" data-lang="fr" lang="fr" aria-pressed="true" title="Français">FR</button>
+          <button type="button" data-lang="en" lang="en" aria-pressed="false" title="English">EN</button>
+        </div>
         <form id="filters" class="filters" aria-label="Filtres">
           <label>Du <input type="date" name="date_debut"></label>
           <label>Au <input type="date" name="date_fin"></label>
@@ -31,6 +35,18 @@
           <label>Magasin <select name="id_magasin"><option value="">Tous</option></select></label>
           <button type="reset" id="reset">Réinitialiser</button>
         </form>
+        <div class="auto" role="group" aria-label="Actualisation automatique">
+          <label>Actualisation
+            <select id="autoSel">
+              <option value="0">Manuelle</option>
+              <option value="30">30 secondes</option>
+              <option value="60">1 minute</option>
+              <option value="300">5 minutes</option>
+            </select>
+          </label>
+          <button type="button" class="btn" id="autoNow" title="Recharger maintenant">Actualiser</button>
+          <span class="maj" id="autoInfo" aria-live="off"></span>
+        </div>
         <div class="actions" role="group" aria-label="Exports">
           <button type="button" class="btn" data-export="pdf">Exporter en PDF</button>
           <button type="button" class="btn" data-export="excel">Exporter en Excel</button>
@@ -39,6 +55,18 @@
     </header>
 
     <section class="kpis" id="kpis" aria-label="Indicateurs clés"></section>
+
+    <section class="card" id="c-alertes" aria-labelledby="al-titre">
+      <header>
+        <h2 id="al-titre"><svg class="ico bell" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>Alertes<span class="badge" id="alBadge" hidden></span></h2>
+        <span class="hint" id="alHint"></span>
+        <button type="button" class="toggle" id="alToggle" aria-expanded="true" aria-controls="alList">
+          <svg class="ico chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg>
+          <span id="alToggleTxt">Masquer</span>
+        </button>
+      </header>
+      <ul class="alerts" id="alList" aria-live="polite"></ul>
+    </section>
 
     <section class="card perf" id="c-perf" aria-labelledby="perf-titre">
       <header>
@@ -131,6 +159,29 @@
         <div class="tbl-open" id="segClients"></div>
       </article>
 
+      <article class="card span12" id="c-qualite">
+        <header>
+          <h2>Qualité des données</h2>
+          <span class="hint" id="qualHint"></span>
+        </header>
+        <ul class="alerts" id="qualList"></ul>
+        <details class="ok-det" id="qualOk"><summary></summary><ul class="alerts" id="qualOkList"></ul></details>
+      </article>
+
+      <article class="card span12" id="c-prev">
+        <header>
+          <h2>Prévisions du chiffre d'affaires</h2>
+          <span class="hint" id="prevHint">Suit la catégorie et le magasin choisis</span>
+          <div class="seg" role="group" aria-label="Nombre de mois à prévoir">
+            <button type="button" data-horizon="3" aria-pressed="false">3 mois</button>
+            <button type="button" data-horizon="6" aria-pressed="true">6 mois</button>
+            <button type="button" data-horizon="12" aria-pressed="false">12 mois</button>
+          </div>
+        </header>
+        <div class="notes" id="prevNotes" aria-live="polite"></div>
+        <div class="chart h300"><canvas></canvas></div>
+      </article>
+
       <article class="card span12" id="c-faibles">
         <header>
           <h2>Les moins performantes</h2>
@@ -145,9 +196,23 @@
       </article>
     </section>
   </main>
+
+<dialog id="pdfDlg" aria-labelledby="pdfDlgTitre">
+  <form id="pdfForm" method="dialog">
+    <h2 id="pdfDlgTitre">Exporter le rapport PDF</h2>
+    <p class="hint">Le rapport reprend les filtres choisis. Vous pouvez y ajouter un commentaire (facultatif), affiché dans un encadré en page 1.</p>
+    <label for="pdfCom">Commentaire</label>
+    <textarea id="pdfCom" name="commentaire" rows="5" maxlength="1000" placeholder="Ex. : octobre est le meilleur mois de l'année, malgré la baisse d'ElectroCity."></textarea>
+    <div class="dlg-actions">
+      <button type="button" class="btn" id="pdfCancel">Annuler</button>
+      <button type="submit" class="btn primary">Générer le PDF</button>
+    </div>
+  </form>
+</dialog>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/static/vendor/chart.umd.js"></script>
+<script src="/static/i18n.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

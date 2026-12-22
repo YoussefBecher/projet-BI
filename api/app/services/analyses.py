@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from app.core import i18n
 from app.db.models import Client, Magasin, Produit, Vente
 from app.services.analytics import Filtres, _f, _filtrer, derniere_vente
 
@@ -30,10 +31,10 @@ def _decaler_mois(d: date, n: int) -> date:
     return date(annee, mois, min(d.day, dernier))
 
 
-def _libelle(debut: date, fin: date) -> str:
+def _libelle(debut: date, fin: date, lang: str = "fr") -> str:
     if debut == fin:
-        return f"{debut:%d/%m/%Y}"
-    return f"du {debut:%d/%m/%Y} au {fin:%d/%m/%Y}"
+        return i18n.jour(lang, debut)
+    return i18n.t(lang, "periode.du_au", a=i18n.jour(lang, debut), b=i18n.jour(lang, fin))
 
 
 def _ca_entre(
@@ -70,6 +71,7 @@ def comparer_periodes(
     ref: date,
     categorie: str | None = None,
     id_magasin: str | None = None,
+    lang: str = "fr",
 ) -> dict:
     """Compare la période en cours (cumulée jusqu'à `ref`) à la précédente et à l'an passé.
 
@@ -80,7 +82,13 @@ def comparer_periodes(
 
     def mesure(p):
         ca, nb = _ca_entre(db, p[0], p[1], categorie, id_magasin)
-        return {"debut": p[0], "fin": p[1], "libelle": _libelle(*p), "ca": ca, "nb_ventes": nb}
+        return {
+            "debut": p[0],
+            "fin": p[1],
+            "libelle": _libelle(*p, lang),
+            "ca": ca,
+            "nb_ventes": nb,
+        }
 
     c = mesure(cour)
 
@@ -186,20 +194,15 @@ def classement_magasins(db: Session, f: Filtres) -> list[dict]:
 
 
 # --- Segments de clients ---------------------------------------------------------------
-SEGMENTS = {
-    "nouveau": "Nouveaux",
-    "fidele": "Fidèles",
-    "occasionnel": "Occasionnels",
-    "inactif": "Inactifs",
-}
+SEGMENTS = ("nouveau", "fidele", "occasionnel", "inactif")
 
 
-def _definitions(jn: int, ji: int, k: int) -> dict[str, str]:
+def _definitions(jn: int, ji: int, k: int, lang: str = "fr") -> dict[str, str]:
     return {
-        "nouveau": f"Premier achat il y a {jn} jours ou moins",
-        "inactif": f"Dernier achat il y a plus de {ji} jours",
-        "fidele": f"Au moins {k} achats, client encore actif",
-        "occasionnel": f"Client actif avec moins de {k} achats",
+        "nouveau": i18n.t(lang, "seg.def.nouveau", jn=jn),
+        "inactif": i18n.t(lang, "seg.def.inactif", ji=ji),
+        "fidele": i18n.t(lang, "seg.def.fidele", k=k),
+        "occasionnel": i18n.t(lang, "seg.def.occasionnel", k=k),
     }
 
 
@@ -236,6 +239,7 @@ def segmenter_clients(
     min_achats: int = 3,
     categorie: str | None = None,
     id_magasin: str | None = None,
+    lang: str = "fr",
 ) -> dict:
     scope = Filtres(None, ref, categorie, id_magasin)  # rien après la date de référence
     sq = _par_client(scope)
@@ -244,14 +248,14 @@ def segmenter_clients(
     par = {s: (int(n), _f(ca)) for s, n, ca in rows}
     total = sum(n for n, _ in par.values())
     ca_total = sum(ca for _, ca in par.values())
-    defs = _definitions(jours_nouveau, jours_inactif, min_achats)
+    defs = _definitions(jours_nouveau, jours_inactif, min_achats, lang)
     segments = []
-    for cle, libelle in SEGMENTS.items():
+    for cle in SEGMENTS:
         n, ca = par.get(cle, (0, 0.0))
         segments.append(
             {
                 "segment": cle,
-                "libelle": libelle,
+                "libelle": i18n.t(lang, f"seg.{cle}"),
                 "definition": defs[cle],
                 "nb_clients": n,
                 "part_pct": round(n / total * 100, 1) if total else 0.0,

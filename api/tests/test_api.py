@@ -434,3 +434,188 @@ def test_lot1_exige_la_cle(secured_client):
         "/clients/segments/fidele",
     ):
         assert secured_client.get(f"{API}{chemin}").status_code == 401
+
+
+# --- Lot 2 : pilotage ---------------------------------------------------------------
+def test_meta_empreinte_change_avec_les_donnees(client):
+    d = client.get(f"{API}/meta").json()
+    assert d["derniere_vente"] == "2025-03-18"
+    assert d["nb_ventes"] == 5 and d["ca_total"] == 6150.0
+    assert d["empreinte"] == "2025-03-18|5|6150.0"
+
+
+def test_serie_mensuelle_sans_trou_ni_mois_incomplets(session_factory):
+    from app.services import pilotage
+
+    with session_factory() as db:
+        serie = pilotage.serie_mensuelle(db)
+    # Janvier 2024 (début en cours de mois) et mars 2025 (fin en cours de mois) sont écartés.
+    assert (serie[0]["annee"], serie[0]["mois"]) == (2024, 2)
+    assert (serie[-1]["annee"], serie[-1]["mois"]) == (2025, 2)
+    assert len(serie) == 13
+    assert sum(1 for s in serie if s["ca"] > 0) == 2  # V2 (févr. 2024) et V3 (janv. 2025)
+    assert pilotage._ols([1.0, 2.0, 3.0]) == pytest.approx((1.0, 1.0))
+
+
+def test_previsions_forme_et_bornes(client):
+    r = client.get(f"{API}/previsions?horizon=3")
+    assert r.status_code == 200
+    d = r.json()
+    assert len(d["previsions"]) == 3 and d["mois_historique"] == 13
+    assert d["previsions"][0]["libelle"] == "Mars 2025"
+    for p in d["previsions"]:
+        assert 0 <= p["bas"] <= p["ca"] <= p["haut"]
+    assert d["tendance"]["sens"] in {"hausse", "baisse", "stable"}
+    assert d["fiabilite"] in {"bonne", "moyenne", "faible", "indeterminee"}
+    assert "avertissement" in d
+
+
+def test_previsions_validation_et_historique_insuffisant(client):
+    assert client.get(f"{API}/previsions?horizon=0").status_code == 422
+    assert client.get(f"{API}/previsions?horizon=13").status_code == 422
+    r = client.get(f"{API}/previsions?id_magasin=M99")
+    assert r.status_code == 422 and "insuffisant" in r.json()["detail"]
+
+
+def test_alertes_objectif_et_mois_partiel(client):
+    d = client.get(f"{API}/alertes?objectif=1000").json()
+    assert d["periode"] == "Février 2025"  # mars 2025 est partiel : dernier mois complet
+    codes = {a["code"] for a in d["alertes"]}
+    assert "objectif" in codes and "mois_partiel" in codes
+    assert d["statut"] == "critique" and d["comptes"]["critique"] >= 1
+    niveaux = [a["niveau"] for a in d["alertes"]]
+    assert niveaux == sorted(niveaux, key=["critique", "attention", "info"].index)
+    sans = client.get(f"{API}/alertes?objectif=0").json()
+    assert "objectif" not in {a["code"] for a in sans["alertes"]}
+    assert client.get(f"{API}/alertes?id_magasin=M99").status_code == 404
+
+
+def test_pilotage_protege_par_cle(secured_client):
+    for chemin in ("meta", "previsions", "alertes"):
+        assert secured_client.get(f"{API}/{chemin}").status_code == 401
+
+
+# --- Lot 3 : qualité des données ----------------------------------------------------
+def _par_code(r):
+    return {c["code"]: c for c in r.json()["controles"]}
+
+
+def test_qualite_jeu_propre_signale_seulement_les_manquants(client):
+    r = client.get(f"{API}/qualite")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["nb_controles"] == len(d["controles"]) >= 15
+    assert d["nb_reussis"] == d["comptes"]["ok"]
+    par = _par_code(r)
+    # 3 clients × 5 champs non renseignés dans le jeu de test.
+    assert par["manquants_clients"]["nb_anomalies"] == 15
+    assert par["manquants_clients"]["detail"]["Email"] == 3
+    for code in ("doublon_vente", "quantite_invalide", "montant_incoherent", "vente_sans_client"):
+        assert par[code]["severite"] == "ok" and par[code]["nb_anomalies"] == 0
+    assert d["statut"] == "avertissement" and 0 < d["score_pct"] < 100
+
+
+def test_qualite_detecte_les_anomalies_injectees(client, session_factory):
+    from datetime import date
+
+    from app.db.models import Client, Vente
+
+    with session_factory() as s:
+        s.get(Client, "C001").email = "a@x.com"
+        s.get(Client, "C002").email = "A@X.COM"  # doublon, insensible à la casse
+        s.get(Client, "C003").email = "pas-un-email"
+        s.get(Client, "C002").date_inscription = date(2024, 3, 1)  # V2 (10/02/2024) est avant
+        s.add(
+            Vente(
+                id_vente="V9",
+                date_vente=date(2024, 1, 15),
+                id_magasin="M01",
+                client_id="C999",
+                produit_id="P001",
+                prix_unitaire_tnd=100,
+                quantite=0,
+                remise=1.5,
+                montant_vente=5,
+            )
+        )
+        s.commit()
+    par = _par_code(client.get(f"{API}/qualite"))
+    assert par["doublon_email"]["nb_anomalies"] == 1
+    assert par["email_invalide"]["exemples"] == ["C003"]
+    assert par["quantite_invalide"]["exemples"] == ["V9"]
+    assert par["remise_invalide"]["nb_anomalies"] == 1
+    assert par["montant_incoherent"]["nb_anomalies"] >= 1
+    assert par["vente_sans_client"]["exemples"] == ["V9"]
+    assert par["vente_avant_inscription"]["exemples"] == ["V2"]
+    assert par["vente_sans_client"]["severite"] == "erreur"
+    d = client.get(f"{API}/qualite").json()
+    assert d["statut"] == "erreur" and d["comptes"]["erreur"] >= 3
+
+
+def test_qualite_proteger_et_alimente_les_alertes(client, secured_client):
+    assert secured_client.get(f"{API}/qualite").status_code == 401
+    codes = {a["code"] for a in client.get(f"{API}/alertes").json()["alertes"]}
+    assert "qualite_donnees" in codes
+
+
+def test_pdf_rapport_avec_commentaire_et_logo_inexistant(client):
+    r = client.get(f"{API}/export/pdf?commentaire=Bon%20mois%0Aligne%202%20%3Cb%3E")
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
+    assert client.get(f"{API}/export/pdf?commentaire={'x' * 1001}").status_code == 422
+    from app.services import rapport
+
+    assert rapport._t("a<b>\u2212") == "a&lt;b&gt;-"  # échappement et signe moins sûr
+
+
+def test_commentaires_automatiques_reposent_sur_les_chiffres(client, session_factory):
+    from app.api.v1.routes import exports
+    from app.services import rapport
+    from app.services.analytics import Filtres
+
+    with session_factory() as db:
+        data = exports.collecter(db, Filtres(), None, None, 1000)
+    pts = rapport.commentaires(data)
+    assert "6\xa0150 TND" in pts[0] and "5 ventes" in pts[0]
+    assert any("TechStore" in p or "Mobilia" in p for p in pts)
+    assert any("Qualité des données" in p for p in pts)
+
+
+# --- Bilingue FR / EN ------------------------------------------------------------------
+def test_langue_par_defaut_francais_et_valeur_invalide(client):
+    assert client.get(f"{API}/alertes?objectif=1000").json()["periode"] == "Février 2025"
+    assert client.get(f"{API}/alertes?lang=de").status_code == 422
+
+
+def test_textes_api_en_anglais(client):
+    d = client.get(f"{API}/alertes?objectif=1000&lang=en").json()
+    assert d["periode"] == "February 2025"
+    assert any("target" in a["titre"].lower() for a in d["alertes"])
+    p = client.get(f"{API}/previsions?horizon=2&lang=en").json()
+    assert p["previsions"][0]["libelle"] == "March 2025"
+    assert p["fiabilite"] in {"bonne", "moyenne", "faible", "indeterminee"}  # code stable
+    assert p["fiabilite_libelle"] in {"good", "medium", "low", "undetermined"}
+    q = client.get(f"{API}/qualite?lang=en").json()
+    assert q["familles"] and all(c["libelle"] for c in q["controles"])
+    s = client.get(f"{API}/clients/segments?lang=en").json()
+    assert {x["segment"] for x in s["segments"]} == {
+        x["segment"] for x in client.get(f"{API}/clients/segments").json()["segments"]
+    }
+    m = client.get(f"{API}/performance/mensuelle?annee=2025&mois=1&lang=en").json()
+    assert m["nom_mois"] == "January"
+    assert client.get(f"{API}/previsions?id_magasin=M99&lang=en").status_code == 422
+
+
+def test_exports_en_anglais(client):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    r = client.get(f"{API}/export/excel?annee=2025&mois=1&objectif=1000&lang=en")
+    assert r.status_code == 200
+    noms = load_workbook(BytesIO(r.content)).sheetnames
+    assert "Summary" in noms and "Monthly performance" in noms and "Résumé" not in noms
+    assert all(len(n) <= 31 for n in noms)
+    fr = load_workbook(BytesIO(client.get(f"{API}/export/excel?objectif=1000").content))
+    assert "Résumé" in fr.sheetnames
+    pdf = client.get(f"{API}/export/pdf?annee=2025&mois=1&objectif=1000&lang=en")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")

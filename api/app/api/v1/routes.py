@@ -7,9 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import filtres, verifier_cle_api
+from app.api.deps import Lang, filtres, verifier_cle_api
 from app.api.v1 import analyses as analyses_routes
+from app.api.v1 import pilotage as pilotage_routes
 from app.core.config import Settings, get_settings
+from app.core.i18n import t
 from app.db.models import Client, Magasin, Produit, Vente
 from app.db.session import get_db
 from app.schemas.models import (
@@ -29,7 +31,7 @@ from app.schemas.models import (
     ProduitOut,
     VenteOut,
 )
-from app.services import analytics, exports
+from app.services import analytics, exports, rapport
 from app.services.analytics import Filtres
 
 router = APIRouter(
@@ -40,6 +42,7 @@ router = APIRouter(
 
 # Inclus en premier : /clients/segments doit être déclaré avant /clients/{id_client}.
 router.include_router(analyses_routes.router)
+router.include_router(pilotage_routes.router)
 
 DB = Annotated[Session, Depends(get_db)]
 F = Annotated[Filtres, Depends(filtres)]
@@ -87,9 +90,7 @@ def get_ca_par_categorie(db: DB, f: F):
 
 
 @router.get("/clients/top", response_model=list[CaClient], tags=["Analyses"])
-def get_top_clients(
-    db: DB, f: F, limit: Annotated[int, Query(ge=1, le=100)] = 10
-):
+def get_top_clients(db: DB, f: F, limit: Annotated[int, Query(ge=1, le=100)] = 10):
     return analytics.top_clients(db, f, limit)
 
 
@@ -113,17 +114,22 @@ def get_performance_mensuelle(
     objectif: Objectif = None,
     categorie: Annotated[str | None, Query(description="Catégorie de produit")] = None,
     id_magasin: Annotated[str | None, Query(description="Identifiant du magasin")] = None,
+    lang: Lang = "fr",
 ):
     """CA du mois, taux de réalisation de l'objectif, écart, et évolution par rapport
     au mois précédent et au même mois de l'année précédente.
     Sans `annee` ni `mois`, le dernier mois complet ayant des ventes est analysé."""
     cible = _cible(annee, mois) or analytics.dernier_mois(db, categorie, id_magasin)
     if cible is None:
-        raise HTTPException(404, detail="Aucune vente pour ces filtres")
+        raise HTTPException(404, detail=t(lang, "err.aucune_vente"))
     return analytics.performance_mensuelle(
-        db, cible[0], cible[1],
+        db,
+        cible[0],
+        cible[1],
         config.objectif_mensuel if objectif is None else objectif,
-        categorie, id_magasin,
+        categorie,
+        id_magasin,
+        lang,
     )
 
 
@@ -155,12 +161,17 @@ def _nom_export(extension: str) -> str:
     responses={200: {"content": {exports.XLSX: {}}, "description": "Classeur Excel"}},
 )
 def export_excel(
-    db: DB, f: F, config: Config,
-    annee: Annee = None, mois: Mois = None, objectif: Objectif = None,
+    db: DB,
+    f: F,
+    config: Config,
+    annee: Annee = None,
+    mois: Mois = None,
+    objectif: Objectif = None,
+    lang: Lang = "fr",
 ):
     _cible(annee, mois)
     data = exports.collecter(
-        db, f, annee, mois, config.objectif_mensuel if objectif is None else objectif
+        db, f, annee, mois, config.objectif_mensuel if objectif is None else objectif, lang
     )
     return Response(
         exports.construire_excel(db, f, data),
@@ -177,15 +188,23 @@ def export_excel(
     responses={200: {"content": {exports.PDF: {}}, "description": "Document PDF"}},
 )
 def export_pdf(
-    db: DB, f: F, config: Config,
-    annee: Annee = None, mois: Mois = None, objectif: Objectif = None,
+    db: DB,
+    f: F,
+    config: Config,
+    annee: Annee = None,
+    mois: Mois = None,
+    objectif: Objectif = None,
+    commentaire: Annotated[
+        str | None, Query(max_length=1000, description="Commentaire ajouté au rapport")
+    ] = None,
+    lang: Lang = "fr",
 ):
     _cible(annee, mois)
     data = exports.collecter(
-        db, f, annee, mois, config.objectif_mensuel if objectif is None else objectif
+        db, f, annee, mois, config.objectif_mensuel if objectif is None else objectif, lang
     )
     return Response(
-        exports.construire_pdf(data),
+        rapport.construire_rapport(data, commentaire, config.logo_path),
         media_type=exports.PDF,
         headers={"Content-Disposition": f'attachment; filename="{_nom_export("pdf")}"'},
     )

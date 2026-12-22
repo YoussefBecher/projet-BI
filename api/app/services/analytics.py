@@ -11,10 +11,23 @@ from datetime import date, timedelta
 from sqlalchemy import Select, distinct, func, select
 from sqlalchemy.orm import Session
 
+from app.core import i18n
 from app.db.models import Client, Magasin, Produit, Temps, Vente
 
-MOIS_FR = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet",
-           "Août", "Septembre", "Octobre", "Novembre", "Décembre"]
+MOIS_FR = [
+    "Janvier",
+    "Février",
+    "Mars",
+    "Avril",
+    "Mai",
+    "Juin",
+    "Juillet",
+    "Août",
+    "Septembre",
+    "Octobre",
+    "Novembre",
+    "Décembre",
+]
 
 
 @dataclass(frozen=True)
@@ -78,9 +91,7 @@ def ca_par_annee(db: Session, f: Filtres) -> list[dict]:
         .order_by(Temps.annee),
         f,
     )
-    return [
-        {"annee": a, "ca": _f(ca), "nb_ventes": n} for a, ca, n in db.execute(stmt)
-    ]
+    return [{"annee": a, "ca": _f(ca), "nb_ventes": n} for a, ca, n in db.execute(stmt)]
 
 
 def ca_par_mois(db: Session, f: Filtres) -> list[dict]:
@@ -130,10 +141,7 @@ def ca_par_categorie(db: Session, f: Filtres) -> list[dict]:
         f,
         join_produit=True,
     )
-    return [
-        {"categorie": c, "sous_categorie": sc, "ca": _f(ca)}
-        for c, sc, ca in db.execute(stmt)
-    ]
+    return [{"categorie": c, "sous_categorie": sc, "ca": _f(ca)} for c, sc, ca in db.execute(stmt)]
 
 
 def top_clients(db: Session, f: Filtres, limit: int) -> list[dict]:
@@ -157,7 +165,8 @@ def impact_remises(db: Session, f: Filtres) -> list[dict]:
     total = func.sum(Vente.montant_vente)
     nb = func.count(Vente.id_vente)
     stmt = _filtrer(
-        select(Vente.remise, nb, total).select_from(Vente)
+        select(Vente.remise, nb, total)
+        .select_from(Vente)
         .group_by(Vente.remise)
         .order_by(Vente.remise),
         f,
@@ -189,8 +198,9 @@ def _bornes_mois(annee: int, mois: int) -> tuple[date, date]:
     return debut, suivant - timedelta(days=1)
 
 
-def _ca_mois(db: Session, annee: int, mois: int, categorie: str | None,
-             id_magasin: str | None) -> tuple[float, int]:
+def _ca_mois(
+    db: Session, annee: int, mois: int, categorie: str | None, id_magasin: str | None
+) -> tuple[float, int]:
     debut, fin = _bornes_mois(annee, mois)
     stmt = _filtrer(
         select(func.sum(Vente.montant_vente), func.count(Vente.id_vente)).select_from(Vente),
@@ -212,8 +222,9 @@ def _est_partiel(annee: int, mois: int, fin_donnees: date | None) -> bool:
     return fin_donnees < _bornes_mois(annee, mois)[1]
 
 
-def dernier_mois(db: Session, categorie: str | None = None,
-                 id_magasin: str | None = None) -> tuple[int, int] | None:
+def dernier_mois(
+    db: Session, categorie: str | None = None, id_magasin: str | None = None
+) -> tuple[int, int] | None:
     """(année, mois) du dernier mois COMPLET ayant des ventes, ou None s'il n'y en a aucune.
 
     Un mois dont les données s'arrêtent avant la fin du mois est écarté : le comparer
@@ -232,9 +243,9 @@ def dernier_mois(db: Session, categorie: str | None = None,
     return annee, mois
 
 
-def _variation(annee: int, mois: int, ca_ref: float, ca: float) -> dict:
+def _variation(annee: int, mois: int, ca_ref: float, ca: float, lang: str = "fr") -> dict:
     return {
-        "periode": f"{MOIS_FR[mois - 1]} {annee}",
+        "periode": f"{i18n.mois(lang, mois)} {annee}",
         "ca": ca_ref,
         "ecart": round(ca - ca_ref, 2),
         # Pas de pourcentage si la période de référence n'a aucune vente (division par 0).
@@ -242,8 +253,15 @@ def _variation(annee: int, mois: int, ca_ref: float, ca: float) -> dict:
     }
 
 
-def performance_mensuelle(db: Session, annee: int, mois: int, objectif: float,
-                          categorie: str | None = None, id_magasin: str | None = None) -> dict:
+def performance_mensuelle(
+    db: Session,
+    annee: int,
+    mois: int,
+    objectif: float,
+    categorie: str | None = None,
+    id_magasin: str | None = None,
+    lang: str = "fr",
+) -> dict:
     ca, nb = _ca_mois(db, annee, mois, categorie, id_magasin)
     pa, pm = (annee - 1, 12) if mois == 1 else (annee, mois - 1)
     ca_prec, _ = _ca_mois(db, pa, pm, categorie, id_magasin)
@@ -252,7 +270,7 @@ def performance_mensuelle(db: Session, annee: int, mois: int, objectif: float,
     return {
         "annee": annee,
         "mois": mois,
-        "nom_mois": MOIS_FR[mois - 1],
+        "nom_mois": i18n.mois(lang, mois),
         "ca": ca,
         "nb_ventes": nb,
         "objectif": round(float(objectif), 2),
@@ -260,13 +278,14 @@ def performance_mensuelle(db: Session, annee: int, mois: int, objectif: float,
         "ecart_objectif": round(ca - objectif, 2),
         "partiel": _est_partiel(annee, mois, fin_donnees),
         "donnees_jusqu_au": fin_donnees,
-        "mois_precedent": _variation(pa, pm, ca_prec, ca),
-        "annee_precedente": _variation(annee - 1, mois, ca_an, ca),
+        "mois_precedent": _variation(pa, pm, ca_prec, ca, lang),
+        "annee_precedente": _variation(annee - 1, mois, ca_an, ca, lang),
     }
 
 
-def categories_faibles(db: Session, f: Filtres, limit: int,
-                       niveau: str = "categorie") -> list[dict]:
+def categories_faibles(
+    db: Session, f: Filtres, limit: int, niveau: str = "categorie"
+) -> list[dict]:
     """Catégories (ou sous-catégories) au plus faible chiffre d'affaires, en premier."""
     total = func.sum(Vente.montant_vente)
     cols = [Produit.categorie]
@@ -286,11 +305,13 @@ def categories_faibles(db: Session, f: Filtres, limit: int,
     out = []
     for row in rows:
         ca, nb = row[-2], row[-1]
-        out.append({
-            "categorie": row[0] or "Non classé",
-            "sous_categorie": (row[1] or "Non classé") if niveau == "sous_categorie" else None,
-            "ca": _f(ca),
-            "nb_ventes": int(nb or 0),
-            "part_ca_pct": round(float(ca or 0) / ca_total * 100, 1) if ca_total else 0.0,
-        })
+        out.append(
+            {
+                "categorie": row[0] or "Non classé",
+                "sous_categorie": (row[1] or "Non classé") if niveau == "sous_categorie" else None,
+                "ca": _f(ca),
+                "nb_ventes": int(nb or 0),
+                "part_ca_pct": round(float(ca or 0) / ca_total * 100, 1) if ca_total else 0.0,
+            }
+        )
     return out

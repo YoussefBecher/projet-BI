@@ -252,3 +252,94 @@ class HealthOut(BaseModel):
 class ErrorOut(BaseModel):
     detail: str
     request_id: str | None = None
+
+
+class Empreinte(BaseModel):
+    derniere_vente: date | None = None
+    nb_ventes: int
+    ca_total: float
+    empreinte: str
+
+
+class PointMensuel(BaseModel):
+    annee: int
+    mois: int
+    libelle: str
+    ca: float
+
+
+class PointPrevu(PointMensuel):
+    bas: float
+    haut: float
+
+
+class TendanceCa(BaseModel):
+    pente_mensuelle: float
+    variation_annuelle_pct: float
+    sens: str
+    sens_libelle: str
+
+
+class PrevisionsCa(BaseModel):
+    modele: str
+    modele_libelle: str
+    mois_historique: int
+    historique: list[PointMensuel]
+    previsions: list[PointPrevu]
+    tendance: TendanceCa
+    erreur_moyenne_pct: float | None = None
+    fiabilite: str
+    fiabilite_libelle: str
+    intervalle: str
+    avertissement: str
+
+
+class Alerte(BaseModel):
+    code: str
+    niveau: str
+    titre: str
+    detail: str
+    valeur: float | None = None
+    seuil: float | None = None
+
+
+class ComptesAlertes(BaseModel):
+    critique: int
+    attention: int
+    info: int
+
+
+class Alertes(BaseModel):
+    periode: str
+    annee: int
+    mois: int
+    statut: str
+    comptes: ComptesAlertes
+    alertes: list[Alerte]
+
+
+class ControleQualite(BaseModel):
+    code: str
+    famille: str
+    libelle: str
+    severite: str
+    nb_anomalies: int
+    nb_controles: int
+    exemples: list[str]
+    detail: dict[str, int]
+
+
+class ComptesQualite(BaseModel):
+    erreur: int
+    avertissement: int
+    ok: int
+
+
+class RapportQualite(BaseModel):
+    statut: str
+    nb_controles: int
+    nb_reussis: int
+    score_pct: float
+    comptes: ComptesQualite
+    familles: dict[str, str]
+    controles: list[ControleQualite]

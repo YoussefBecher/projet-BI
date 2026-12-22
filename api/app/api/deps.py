@@ -2,7 +2,7 @@
 
 import secrets
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, Header, HTTPException, Query, status
 
@@ -37,3 +37,9 @@ def filtres(
             detail="date_debut doit être antérieure ou égale à date_fin",
         )
     return Filtres(date_debut, date_fin, categorie, id_magasin)
+
+
+Lang = Annotated[
+    Literal["fr", "en"],
+    Query(description="Langue des textes renvoyés : fr (défaut) ou en"),
+]

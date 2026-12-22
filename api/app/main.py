@@ -61,7 +61,11 @@ def create_app() -> FastAPI:
             response.headers["Cache-Control"] = "no-cache"
         logger.info(
             "%s %s -> %s (%.1f ms) rid=%s",
-            request.method, request.url.path, response.status_code, ms, request_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+            ms,
+            request_id,
         )
         return response
 
