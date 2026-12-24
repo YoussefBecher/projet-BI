@@ -16,9 +16,12 @@ flowchart LR
 
 ## Aperçu
 
-![Tableau de bord web](docs/dashboard-web.png)
-![Top clients et remises](docs/dashboard-web-2.png)
-
+![Tableau de bord (français)](docs/dashboard_fr.png)
+![Dashboard (English)](docs/dashboard_en.png)
+![Performance mensuelle](docs/bloc_performance_en.png)
+![Qualité des données](docs/bloc_qualite_en.png)
+![Prévisions](docs/previsions_en.png)
+![Rapport PDF](docs/rapport_pdf_en-1.png)
 ## Ce que fait chaque étape
 
 | Étape | Outil | Contenu |
@@ -70,4 +73,5 @@ docs/      captures d'écran
 - Les données s'arrêtent le 09/11/2025 : novembre 2025 est signalé comme mois partiel.
 - Tableau Public lit les fichiers Excel nettoyés : il ne se connecte ni à MySQL ni à l'API.
 - Pas d'historisation des changements (SCD) ni de chargement incrémental.
+
 
