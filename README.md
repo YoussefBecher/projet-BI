@@ -75,3 +75,4 @@ docs/      captures d'écran
 - Pas d'historisation des changements (SCD) ni de chargement incrémental.
 
 
+
